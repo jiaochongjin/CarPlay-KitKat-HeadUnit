@@ -1,0 +1,78 @@
+# CarPlay 车机版 · Android 4.4.2（KitKat）专版
+
+> 基于开源项目 [open-headunit](https://github.com/andreknieriem/open-headunit)（4.3.0-beta1，commit `6b15bdc`）魔改的 **Android 4.4.2（API 19）车机用无线 CarPlay 接收端**。
+>
+> **状态：测试版（未在真机实测）。** CarPlay 完全由本 App 纯软件实现，**非 Apple 认证**，与 Apple Inc.、Google LLC 无任何隶属或背书关系。
+
+## 这是什么
+
+把一台**本身没有 CarPlay 硬件、没有 MFi 芯片、只有 2.4GHz Wi-Fi** 的老车机（Android 4.4.2）变成 iPhone 的无线 CarPlay 大屏端：
+
+- **只做原生无线 CarPlay**：车机蓝牙 RFCOMM（iAP2）握手 → Wi-Fi Direct（2.4GHz）或车机热点 → mDNS 发现 → AirPlay 视频 / 音频 / 触控；
+- **纯软件 MFi 身份**：参考 DiPlay 思路，内置一份从公开固件提取的实验性 MFi 配件身份（首次启动写入应用私有目录），无需 MFi 芯片、无需手工导证书；
+- **面向 Android 4.4.2**：minSdk 16、targetSdk 36，按 API 19 做过兼容性审计（见 `docs/reports/api19-audit.md`），可安装于 4.1+ 老车机；
+- **默认即 CarPlay**：首次启动直接进入主界面并预置 `CarPlay / Wi-Fi（无线）` 等默认项，跳过引导向导；
+- **2.4GHz / 车机热点适配**：无线链路不强制 5GHz；推荐「车机热点」方式，Wi-Fi Direct 2.4GHz 作为备用；
+- USB CarPlay 盒子（Carlinkit CPC200-CCPA / AutoKit 兼容，USB VID:PID `1314:1520` / `1314:1521`）仅作为**可选备用**，非必需；原生有线 CarPlay 代码保留但不是本版支持重点（不把 iPhone 设为 USB 拉起条件）。
+
+已适配参考车型：长安锐程 CC 2020 款（非蓝鲸版）/ inCall 3.0 老车机 —— Android 4.4.2（API 19）、2GB+32GB、2.4GHz Wi-Fi。
+
+## 使用与文档
+
+| 文档 | 内容 |
+|---|---|
+| [使用说明.md](使用说明.md) | 车机安装、2.4GHz 无线 CarPlay 两种网络方式、设置项、FAQ、免责声明 |
+| [魔改说明.md](魔改说明.md) | 相对上游 open-headunit 的逐项改动、内置身份机制、构建方法、API 19 兼容性 |
+| [docs/reports/](docs/reports/) | 构建与 APK 校验报告、代码自洽性审查、API 19 静态审计、原生无线路径取证（文件+行号） |
+| [docs/mod.patch](docs/mod.patch) | 相对上游 `open-headunit` 4.3.0-beta1 的完整源码补丁（14 个文件） |
+
+### 车机端前置条件（摘要）
+
+1. 车机可安装第三方 APK（长安 20/21 款车机默认限制安装，需先工程模式 / ADB 解锁，再 `adb install` 或 U 盘安装）；
+2. 车机蓝牙与 iPhone 配对；车机有 2.4GHz Wi-Fi（可开热点，或支持 Wi-Fi Direct）；
+3. 推荐流程：车机开 2.4GHz 热点 → App 设置里「CarPlay 无线网络」选「车机热点（2.4GHz 推荐）」并填热点 SSID/密码 → 蓝牙配对 iPhone → iPhone 端确认 CarPlay；
+4. 2.4GHz 带宽有限，可能降分辨率或掉帧，属正常；可把 CarPlay DPI 调低一档，或改用 H.264 软解。
+
+## 构建
+
+环境：JDK 17、Android SDK（platform 36、build-tools 36.0.0、NDK 29.0.14206865、CMake 3.22.1）、Gradle Wrapper 8.14.4（随仓库自带）。低内存机器建议在 `gradle.properties` 使用 `-Xmx1536m`、`kotlin.daemon.jvmargs=-Xmx1536m`。
+
+构建前需要在本机准备两样**不入库**的内容：
+
+1. **内置 MFi 身份文件**：放入 `app/src/main/assets/offline-mfi/certificate.p7b` 与 `identity.pk8`，见 [app/src/main/assets/offline-mfi/README.md](app/src/main/assets/offline-mfi/README.md)（或自行在 App 内「设置 → Apple CarPlay → 导入证书和密钥」）；
+2. **发布签名**（可选）：仓库根的 `key.properties` + 你的 keystore（格式见 `魔改说明.md` 第 7 节）；不提供则 release 变体不签名，可改用 debug 签名安装。
+
+```bash
+# 只构建 github flavor（4.4.2 车机可用；playstore flavor 需要 API 21+，装不上）
+./gradlew :app:assembleGithubRelease --no-daemon -x lint
+# 产物：app/build/outputs/apk/github/release/com.carplay.kitkat_4.4.2.apk
+
+# 可选：单元测试（本机未能在 4GB 内存限制下跑完）
+./gradlew :app:testGithubDebugUnitTest --no-daemon
+```
+
+## 目录结构（主要魔改点）
+
+```
+app/src/main/java/com/andrerinas/openheadunit/
+  App.kt                                   # MultiDex.install 后调用 CarPlayBundledIdentity.seed(this)；首启预置默认值跳过向导
+  connection/carplaynative/
+    CarPlayBundledIdentity.kt              # 新增：把打包的离线 MFi 身份写入私有目录
+    CarPlayIdentityImport.kt               # 既有：解析 PKCS#7 + PKCS#8 P-256，管理 certificate.p7b / identity.pk8
+    wireless/                              # 原生无线：蓝牙 iAP2 + Wi-Fi Direct/热点 + mDNS + AirPlay
+  connection/usb/UsbManifestFilter.kt      # 已撤回 Apple VID 1452，仅保留盒子 VID 0x1314
+  utils/Settings.kt                        # 默认值：CARPLAY / 原生 CarPlay 开 / 开机自启 等
+app/src/main/res/xml/usb_device_filter.xml # 同上过滤表
+app/src/main/res/mipmap-*/ic_launcher*.png # 新启动图标
+```
+
+## 免责声明与已知限制
+
+- 本版本为**实验性开源衍生程序（测试版）**，全部功能与无线链路（蓝牙 iAP2、2.4GHz Wi-Fi Direct/热点、mDNS、AirPlay、内置身份在真实 iOS 上是否被接受）**未在真机/真车上实测**；
+- 内置 MFi 身份来自公开固件提取（与 DiPlay 同源），**不是 Apple MFi 认证身份**，可能随 iOS 更新失效；私钥随包分发可被提取，请勿用于商业分发，**本仓库不提交该身份文件**；
+- 使用 MFi 相关能力可能违反 Apple 条款，风险由使用者自负；请在停车状态下操作，驾驶中不要使用未经验证的功能；
+- Apple、iPhone、Siri、AirPlay、CarPlay 为 Apple Inc. 的商标。
+
+## 许可
+
+本项目沿用上游许可证 —— **GNU Affero General Public License v3.0（AGPL-3.0）**，见 [LICENSE](LICENSE)；上游版权说明见 [COPYRIGHT_MICHAEL_REID_GPLv3AFFERO.txt](COPYRIGHT_MICHAEL_REID_GPLv3AFFERO.txt) 与 [README_UPSTREAM.md](README_UPSTREAM.md)。按 AGPL-3.0 要求，任何修改版本分发时必须提供对应源代码。
