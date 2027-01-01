@@ -697,8 +697,8 @@ diff -ruN a/app/build.gradle.kts carplay-442/app/build.gradle.kts
 +        // 1.0.0.1：默认无线链路改为车机热点（NAMED_NETWORK），默认热点名称 ca / 密码 123456789。
 +        // 1.0.0.2：修复二次连接失败（内置离线身份自检/自愈、无线音频延迟表补全、重装后蓝牙 MAC 保持稳定）。
 +        // 1.0.0.3：车机在 iPhone CarPlay 中显示的名称不再写死 Open Headunit，跟随「显示名称」设置，默认应用名 CarPlay 车机版。
-+        versionCode = 450
-+        versionName = "1.0.0.7"
++        versionCode = 451
++        versionName = "1.0.0.8"
          setProperty("archivesBaseName", "${applicationId}_${versionName}")
          testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
          multiDexEnabled = true
@@ -1039,6 +1039,256 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
          val is48 = entertainmentRate == 48000
          val pcmVoice = 0x3fcL
          val pcm = pcmVoice or (if (is48) 0xc000L else 0xc00L)
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarHotspotController.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarHotspotController.kt
+--- /dev/null
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarHotspotController.kt
+@@ -0,0 +1,125 @@
++package com.andrerinas.openheadunit.connection.carplaynative.wireless
++
++import android.content.Context
++import android.net.wifi.WifiConfiguration
++import android.net.wifi.WifiManager
++import com.andrerinas.openheadunit.utils.AppLog
++import com.andrerinas.openheadunit.utils.HotspotManager
++
++/**
++ * 车机热点（NAMED_NETWORK 链路）的启停与读取，参考 DiPlay 的 CarHotspotConfigRead /
++ * ManualHotspotManager / WirelessHotspotManager 做法补齐：
++ *
++ * - 车机热点没开时主动打开（Android 4.4 走隐藏的 WifiManager.setWifiApEnabled，其他版本走
++ *   open-headunit 现有的 HotspotManager 反射路径）；
++ * - 尽量按设置里的 SSID / 密码（默认 ca / 123456789）配置并启动热点，这样车机热点不需要用户
++ *   手动在系统设置里改名字；
++ * - 读取系统当前热点配置（SSID / 密码 / 信道），热点处于开启状态时以系统实际配置为准，
++ *   避免设置里的名字与车机实际热点不一致导致 iPhone 去连一个不存在的网络。
++ *
++ * 所有调用都可能触发系统隐藏 API，失败只记录日志并返回 null/false，由调用方回退到原有逻辑。
++ */
++object CarHotspotController {
++
++    data class ApConfig(
++        val ssid: String,
++        val passphrase: String?,
++        val channel: Int,
++    )
++
++    /** Reads the system hotspot configuration (`WifiManager.getWifiApConfiguration`), or null when hidden/denied. */
++    fun readApConfig(context: Context): ApConfig? {
++        return try {
++            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return null
++            val method = wm.javaClass.getMethod("getWifiApConfiguration")
++            val cfg = method.invoke(wm) as? WifiConfiguration ?: return null
++            val ssid = unquote(cfg.SSID) ?: return null
++            if (ssid.isEmpty() || ssid == "<unknown ssid>") return null
++            val pass = unquote(cfg.preSharedKey)?.takeIf { it.isNotEmpty() }
++            // WifiConfiguration.channel is @hide in the public SDK; read it reflectively and fall back to auto.
++            val channel = try {
++                WifiConfiguration::class.java.getField("channel").getInt(cfg).takeIf { it in 1..14 } ?: 0
++            } catch (e: Exception) {
++                0
++            }
++            ApConfig(ssid, pass, channel)
++        } catch (e: Exception) {
++            AppLog.w("CarPlayWireless: reading car hotspot config failed (${e.javaClass.simpleName}: ${e.message})")
++            null
++        }
++    }
++
++    /**
++     * Makes sure a car hotspot is up. First tries to configure and start it with [ssid] / [password]
++     * (API 19 hidden `setWifiApEnabled(WifiConfiguration, true)`), then falls back to simply
++     * enabling whatever hotspot configuration the unit already has. Blocking: call off the main thread.
++     */
++    fun ensureHotspot(context: Context, ssid: String, password: String): Boolean {
++        val app = context.applicationContext
++        if (startApWithConfig(app, ssid, password)) {
++            AppLog.i("CarPlayWireless: car hotspot start requested with configured SSID '$ssid'")
++            return true
++        }
++        val enabled = HotspotManager.setHotspotEnabled(app, true)
++        AppLog.i("CarPlayWireless: car hotspot enable via HotspotManager -> $enabled")
++        return enabled
++    }
++
++    private fun startApWithConfig(context: Context, ssid: String, password: String): Boolean {
++        val cleanSsid = ssid.trim()
++        if (cleanSsid.isEmpty()) return false
++        val cleanPass = password.trim()
++        if (cleanPass.length !in 8..63) return false
++        return try {
++            val wm = context.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return false
++            val cfg = WifiConfiguration().apply {
++                SSID = "\"$cleanSsid\""
++                preSharedKey = "\"$cleanPass\""
++                @Suppress("DEPRECATION")
++                allowedKeyManagement.clear()
++                @Suppress("DEPRECATION")
++                allowedKeyManagement.set(WifiConfiguration.KeyMgmt.WPA2_PSK)
++                @Suppress("DEPRECATION")
++                allowedAuthAlgorithms.clear()
++                @Suppress("DEPRECATION")
++                allowedProtocols.clear()
++                @Suppress("DEPRECATION")
++                allowedProtocols.set(WifiConfiguration.Protocol.RSN)
++                @Suppress("DEPRECATION")
++                allowedPairwiseCiphers.clear()
++                @Suppress("DEPRECATION")
++                allowedPairwiseCiphers.set(WifiConfiguration.PairwiseCipher.CCMP)
++                @Suppress("DEPRECATION")
++                allowedGroupCiphers.clear()
++                @Suppress("DEPRECATION")
++                allowedGroupCiphers.set(WifiConfiguration.GroupCipher.CCMP)
++                @Suppress("DEPRECATION")
++                allowedGroupCiphers.set(WifiConfiguration.GroupCipher.TKIP)
++            }
++            // Android 4.4 public-but-hidden API: setWifiApEnabled(WifiConfiguration, boolean).
++            val method = wm.javaClass.getMethod(
++                "setWifiApEnabled",
++                WifiConfiguration::class.java,
++                Boolean::class.javaPrimitiveType,
++            )
++            val result = method.invoke(wm, cfg, true) as? Boolean ?: false
++            if (result) {
++                // Persist the config so later starts and reads see the same SSID/password.
++                runCatching {
++                    val save = wm.javaClass.getMethod("setWifiApConfiguration", WifiConfiguration::class.java)
++                    save.invoke(wm, cfg)
++                }
++            }
++            result
++        } catch (e: Exception) {
++            AppLog.w("CarPlayWireless: setWifiApEnabled(config) failed (${e.javaClass.simpleName}: ${e.message})")
++            false
++        }
++    }
++
++    private fun unquote(value: String?): String? = value?.trim()?.trim('"')
++
++    /** Fixture-friendly view of the credentials for logs (never prints the password). */
++    fun describe(config: ApConfig?): String =
++        if (config == null) "unreadable" else "'${config.ssid}' ch=${config.channel} wpa=${config.passphrase != null}"
++}
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayControlProbe.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayControlProbe.kt
+--- /dev/null
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayControlProbe.kt
+@@ -0,0 +1,117 @@
++package com.andrerinas.openheadunit.connection.carplaynative.wireless
++
++import java.io.BufferedInputStream
++import java.io.ByteArrayOutputStream
++import java.io.IOException
++import java.net.Inet4Address
++import java.net.InetAddress
++import java.net.InetSocketAddress
++import java.net.Socket
++
++/**
++ * 参考 DiPlay 的 CarPlayBonjour `/ctrl-int/1/connect` 探测：发现 iPhone 在 Wi-Fi 上广播的
++ * `_carplay-ctrl._tcp` 控制服务后，车机主动向它的 HTTP 控制端口发一次 `GET /ctrl-int/1/connect`，
++ * 带上 AirPlay-Receiver-Device-ID，促使 iPhone 立即向本机 AirPlay 端口建立会话。
++ * 原 open-headunit 只解析了 iPhone 服务并记录日志，从不主动连接；部分 iOS 版本在收到
++ * Wi-Fi 信息后不会主动连回来，界面就停在「iPhone 已加入网络，正在建立 AirPlay 连接」。
++ *
++ * 探测参数与 DiPlay 一致：最多 7 次、间隔 1.5 秒、连接 3 秒超时、读取 3 秒超时；失败只记录，
++ * 不打断 CarPlay 监听。
++ */
++object CarPlayControlProbe {
++
++    const val MAX_ATTEMPTS = 7
++    const val RETRY_DELAY_MS = 1500L
++    const val CONNECT_TIMEOUT_MS = 3000
++    const val READ_TIMEOUT_MS = 3000
++    private const val MAX_STATUS_LINE_BYTES = 8 * 1024
++
++    data class Outcome(
++        val statusLine: String?,
++        val attempts: Int,
++        val errorClass: String? = null,
++    ) {
++        val httpStatus: Int?
++            get() = statusLine?.let { STATUS_REGEX.find(it)?.groupValues?.get(1)?.toIntOrNull() }
++        val ok: Boolean get() = httpStatus?.let { it in 200..299 } == true
++    }
++
++    private val STATUS_REGEX = Regex("^HTTP/\\d(?:\\.\\d)? (\\d{3})(?: |$)")
++
++    /** Builds the HTTP/1.1 connect probe request; pure so it can be unit tested. */
++    fun connectRequest(host: String, port: Int, sourceVersion: String, deviceId: String): String {
++        val cleanHost = host.removeSurrounding("[", "]")
++        val receiverId = deviceId.replace(":", "").replace("-", "").uppercase()
++        val hostHeader = if (':' in cleanHost) "[$cleanHost]:$port" else "$cleanHost:$port"
++        return "GET /ctrl-int/1/connect HTTP/1.1\r\n" +
++            "Host: $hostHeader\r\n" +
++            "User-Agent: AirPlay/$sourceVersion\r\n" +
++            "AirPlay-Receiver-Device-ID: $receiverId\r\n" +
++            "Connection: close\r\n" +
++            "\r\n"
++    }
++
++    /**
++     * Blocking probe with retries. [sourceAddress] pins the socket to the hotspot IPv4 interface so
++     * the request leaves through the same network the iPhone joined. [isCancelled] is checked
++     * before every attempt and during retry pauses.
++     */
++    fun probe(
++        address: InetAddress,
++        port: Int,
++        sourceAddress: Inet4Address?,
++        deviceId: String,
++        sourceVersion: String = "320.17",
++        maxAttempts: Int = MAX_ATTEMPTS,
++        retryDelayMs: Long = RETRY_DELAY_MS,
++        isCancelled: () -> Boolean = { false },
++        onAttemptFailed: (attempt: Int, errorClass: String) -> Unit = { _, _ -> },
++    ): Outcome {
++        var lastError: String? = null
++        val host = address.hostAddress ?: return Outcome(null, 0, "no-address")
++        val request = connectRequest(host, port, sourceVersion, deviceId).toByteArray(Charsets.US_ASCII)
++        val attempts = maxAttempts.coerceAtLeast(1)
++        for (attempt in 1..attempts) {
++            if (isCancelled()) return Outcome(null, attempt - 1, "cancelled")
++            val socket = Socket()
++            try {
++                if (sourceAddress != null) socket.bind(InetSocketAddress(sourceAddress, 0))
++                socket.connect(InetSocketAddress(address, port), CONNECT_TIMEOUT_MS)
++                socket.soTimeout = READ_TIMEOUT_MS
++                val out = socket.getOutputStream()
++                out.write(request)
++                out.flush()
++                val line = readStatusLine(socket)
++                    ?: throw IOException("no status line")
++                return Outcome(line, attempt)
++            } catch (e: Exception) {
++                lastError = e.javaClass.simpleName
++                onAttemptFailed(attempt, lastError)
++            } finally {
++                runCatching { socket.close() }
++            }
++            if (attempt < attempts) {
++                try {
++                    Thread.sleep(retryDelayMs)
++                } catch (_: InterruptedException) {
++                    Thread.currentThread().interrupt()
++                    return Outcome(null, attempt, "interrupted")
++                }
++            }
++        }
++        return Outcome(null, attempts, lastError)
++    }
++
++    private fun readStatusLine(socket: Socket): String? {
++        val input = BufferedInputStream(socket.getInputStream())
++        val line = ByteArrayOutputStream()
++        while (true) {
++            val next = input.read()
++            if (next < 0) return if (line.size() == 0) null else line.toString("US-ASCII")
++            if (next == '\n'.code) break
++            if (line.size() >= MAX_STATUS_LINE_BYTES) throw IOException("status line too long")
++            line.write(next)
++        }
++        return line.toString("US-ASCII").removeSuffix("\r")
++    }
++}
 diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLink.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLink.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLink.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLink.kt
@@ -1085,7 +1335,16 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
      private val base64: (String) -> ByteArray = { android.util.Base64.decode(it, android.util.Base64.DEFAULT) }
  
      private val running = AtomicBoolean(false)
-@@ -133,6 +136,8 @@
+@@ -115,6 +118,8 @@
+ 
+     private var server: AirPlayServer? = null
+     private var mdns: CarPlayMdnsResponder? = null
++    @Volatile
++    private var controlProbe: Thread? = null
+     private var bluetooth: CarPlayBluetoothIap2? = null
+     private var multicastLock: WifiManager.MulticastLock? = null
+     private var p2pManager: WifiP2pManager? = null
+@@ -133,6 +138,8 @@
      @Volatile private var targetPhoneMac: String? = null
      @Volatile private var targetPhoneUntilMs: Long = 0L
      @Volatile private var activeConfig: LinkConfig = LinkConfig(CarPlayWirelessLink.DEFAULT, "", "")
@@ -1094,7 +1353,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
  
      /** Set by a user exit, cleared by the next [start]: a WiFi join must not bring back what the user closed. */
      @Volatile var stoppedByUser: Boolean = false
-@@ -227,22 +232,66 @@
+@@ -227,27 +234,77 @@
          return true
      }
  
@@ -1163,7 +1422,19 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
          val wifi = if (config.link == CarPlayWirelessLink.WIFI_DIRECT) {
              startLocalHotspotIfSupported()
              waitForWifiNetwork().also { if (it == null) stopLocalHotspot() }
-@@ -256,6 +305,7 @@
+         } else {
+-            waitForNamedNetwork(config)
++            waitForNamedNetwork(config, attempts = 5) ?: run {
++                // DiPlay-style: the car hotspot is not up (or not configured) yet. Bring it up with
++                // the configured SSID/password instead of failing with "no active Wi-Fi".
++                AppLog.i("CarPlayWireless: named network '${config.ssid}' not available yet; trying to start the car hotspot")
++                CarHotspotController.ensureHotspot(appContext, config.ssid, config.password)
++                waitForNamedNetwork(config, attempts = 20)
++            }
+         }
+         if (generation.get() != startedAt) {
+             AppLog.i("CarPlayWireless: start overtaken by a stop; this one builds nothing")
+@@ -256,6 +313,7 @@
          if (wifi == null) {
              AppLog.w("CarPlayWireless: not started (no active Wi-Fi/AP IPv4 address, link ${config.link})")
              running.set(false)
@@ -1171,7 +1442,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
              return false
          }
          val (btMacBytes, hasRealBtMac) = resolveBluetoothMac()
-@@ -296,6 +346,10 @@
+@@ -296,6 +354,11 @@
                  bindAddress = wifi.ipv4,
                  onPhoneService = { svc ->
                      AppLog.i("CarPlayWireless: discovered iPhone mDNS service ${svc.instanceName} at ${svc.address.hostAddress}:${svc.port}")
@@ -1179,10 +1450,11 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
 +                    val detail = if (base != null) appContext.getString(R.string.cp_wireless_detail_iphone, base, svc.address.hostAddress)
 +                    else appContext.getString(R.string.cp_wireless_detail_iphone_only, svc.address.hostAddress)
 +                    CarPlayWirelessProgressTracker.advance(CarPlayWirelessStage.PHONE_ON_NETWORK, detail)
++                    startControlProbe(svc, wifi.ipv4, macText, startedAt)
                  },
              )
              responder.start()
-@@ -318,10 +372,12 @@
+@@ -318,10 +381,12 @@
                  AppLog.w("CarPlayWireless: no Bluetooth adapter available; mDNS/AirPlay only")
              }
              CarPlayStatusTracker.setListening(true)
@@ -1195,7 +1467,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
              false
          }
      }
-@@ -360,6 +416,7 @@
+@@ -360,6 +425,7 @@
              phaseFlow.value = Phase.Idle
              endsFlow.value = endsFlow.value + 1
              mdns?.resetDiscovery()
@@ -1203,16 +1475,27 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
          }
          CarPlayStatusTracker.setLive(false)
          if (reason == CarPlayNativeManager.USER_EXIT) {
-@@ -387,6 +444,8 @@
+@@ -367,6 +433,8 @@
+             // so the iPhone does not auto-reconnect 2 seconds later and can rejoin normal Wi-Fi.
+             // Tapping "Start Wireless CarPlay" on the Home screen calls start() again cleanly.
+             stoppedByUser = true
++            controlProbe?.interrupt()
++            controlProbe = null
+             onUserStop()
+             close()
+         }
+@@ -387,6 +455,10 @@
          server = null
          stopLocalHotspot()
          releaseMulticastLock()
++        controlProbe?.interrupt()
++        controlProbe = null
 +        progressNetworkDetail = null
 +        CarPlayWirelessProgressTracker.clear()
      }
  
      /** Clears any stale BT iAP2 handoff and refreshes mDNS discovery so an idle iPhone reconnects. */
-@@ -428,9 +487,17 @@
+@@ -428,9 +500,17 @@
          }
          if (wifi == null) {
              AppLog.w("CarPlayWireless: BT iAP2 from ${device.address} dropped (no active Wi-Fi)")
@@ -1230,7 +1513,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
          val runner = WirelessIap2Runner(
              stream = stream,
              signers = signer,
-@@ -443,6 +510,12 @@
+@@ -443,11 +523,55 @@
              airPlayPort = airPlayPort,
              wifi = wifi,
              clock = clock,
@@ -1243,7 +1526,50 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
          )
          activeIap2Runner = runner
          runner.start()
-@@ -473,6 +546,7 @@
+     }
+ 
++    /**
++     * 参考 DiPlay：找到 iPhone 的 `_carplay-ctrl._tcp` 控制服务后主动发 `/ctrl-int/1/connect`，
++     * 促使其立即连接本机 AirPlay 端口；失败只记日志，不打断监听。
++     */
++    private fun startControlProbe(
++        svc: CarPlayMdnsResponder.PhoneService,
++        source: Inet4Address,
++        deviceId: String,
++        probeGeneration: Int,
++    ) {
++        controlProbe?.interrupt()
++        val t = Thread({
++            AppLog.i("CarPlayWireless: control probe -> ${svc.address.hostAddress}:${svc.port}")
++            val outcome = CarPlayControlProbe.probe(
++                address = svc.address,
++                port = svc.port,
++                sourceAddress = source,
++                deviceId = deviceId,
++                isCancelled = {
++                    !running.get() || isLive || generation.get() != probeGeneration || stoppedByUser
++                },
++                onAttemptFailed = { attempt, errorClass ->
++                    AppLog.w("CarPlayWireless: control probe attempt $attempt failed ($errorClass)")
++                },
++            )
++            if (outcome.statusLine != null) {
++                if (outcome.ok) {
++                    AppLog.i("CarPlayWireless: control probe accepted (${outcome.statusLine}, attempt ${outcome.attempts})")
++                } else {
++                    AppLog.w("CarPlayWireless: control probe rejected (${outcome.statusLine}, attempt ${outcome.attempts})")
++                }
++            } else {
++                AppLog.w("CarPlayWireless: control probe gave up after ${outcome.attempts} attempt(s) (${outcome.errorClass ?: "no response"})")
++            }
++        }, "carplay-ctrl-probe").apply { isDaemon = true; start() }
++        controlProbe = t
++    }
++
+     private inner class WirelessAirPlayEvents : AirPlayServer.Listener {
+         override fun onControlConnectionAccepted(peer: String): Boolean {
+             synchronized(sessionLock) {
+@@ -473,6 +597,7 @@
  
          override fun onControlConnection(peer: String) {
              AppLog.i("CarPlayWireless: AirPlay control connection from $peer")
@@ -1251,7 +1577,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
              onRaiseScreen()
          }
  
-@@ -482,6 +556,7 @@
+@@ -482,6 +607,7 @@
  
          override fun onStreaming() {
              AppLog.i("CarPlayWireless: streaming live!")
@@ -1259,7 +1585,56 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
              phaseFlow.value = Phase.Streaming
          }
  
-@@ -748,6 +823,16 @@
+@@ -665,9 +791,9 @@
+     }
+ 
+     /** Waits for the named network as [waitForWifiNetwork] does; any refusal but a missing address ends it at once. */
+-    private fun waitForNamedNetwork(config: LinkConfig): WifiNetworkInfo? {
++    private fun waitForNamedNetwork(config: LinkConfig, attempts: Int = 15): WifiNetworkInfo? {
+         var refusal = CarPlayWirelessLinkPolicy.Refusal.NO_ADDRESS
+-        repeat(15) {
++        repeat(attempts) {
+             when (val pick = resolveNamedNetwork(config)) {
+                 is CarPlayWirelessLinkPolicy.Pick.Use -> return namedNetworkInfo(pick)
+                 is CarPlayWirelessLinkPolicy.Pick.Refuse -> {
+@@ -710,12 +836,33 @@
+     @Suppress("DEPRECATION")
+     private fun namedNetworkInfo(pick: CarPlayWirelessLinkPolicy.Pick.Use): WifiNetworkInfo {
+         val ipv4 = InetAddress.getByName(pick.ipv4) as Inet4Address
++        var ssid = pick.ssid
++        var passphrase = pick.passphrase
+         val channel = if (pick.station) {
+             val info = runCatching { (appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)?.connectionInfo }.getOrNull()
+             channelOf(Build.VERSION.SDK_INT) { info?.frequency }
+-        } else 0
+-        AppLog.i("CarPlayWireless: named network '${pick.ssid}' on ${pick.interfaceName} (${pick.ipv4}, ch=$channel)")
+-        return WifiNetworkInfo(ipv4, listOf(pick.ipv4), pick.ssid, pick.passphrase, channel)
++        } else {
++            // Car hotspot interface: trust the hotspot configuration the unit actually runs, not only
++            // the value typed into the app (DiPlay reads the same system AP configuration). Some units
++            // ignore setWifiApEnabled(config) and keep their own SSID; telling the iPhone the wrong
++            // SSID leaves it joining nothing.
++            val actual = CarHotspotController.readApConfig(appContext)
++            if (actual != null) {
++                AppLog.i("CarPlayWireless: car hotspot config ${CarHotspotController.describe(actual)}")
++                if (actual.ssid != ssid) {
++                    AppLog.w("CarPlayWireless: configured SSID '$ssid' differs from active car hotspot '${actual.ssid}'; using the active hotspot")
++                    ssid = actual.ssid
++                    passphrase = actual.passphrase ?: passphrase
++                } else if (actual.passphrase != null) {
++                    passphrase = actual.passphrase
++                }
++                actual.channel
++            } else {
++                0
++            }
++        }
++        AppLog.i("CarPlayWireless: named network '$ssid' on ${pick.interfaceName} (${pick.ipv4}, ch=$channel, hotspot=${!pick.station})")
++        return WifiNetworkInfo(ipv4, listOf(pick.ipv4), ssid, passphrase, channel)
+     }
+ 
+     private fun resolveWifiNetwork(): WifiNetworkInfo? {
+@@ -748,6 +895,16 @@
          val saved = prefs.getString(KEY_BT_MAC, null)
          parseMac(saved)?.let { return it to false }
  
@@ -1276,7 +1651,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
          val generated = ByteArray(6)
          SecureRandom().nextBytes(generated)
          generated[0] = ((generated[0].toInt() and 0xFC) or 0x02).toByte()
-@@ -755,6 +840,16 @@
+@@ -755,6 +912,16 @@
          return generated to false
      }
  
@@ -1293,7 +1668,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
      @SuppressLint("MissingPermission")
      private fun startBondedProbe(adapter: BluetoothAdapter, bt: CarPlayBluetoothIap2) {
          Thread({
-@@ -823,6 +918,13 @@
+@@ -823,6 +990,13 @@
          private val airPlayPort: Int,
          private val wifi: WifiNetworkInfo,
          private val clock: () -> Long,
@@ -1307,7 +1682,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
      ) {
          private val link = Iap2Link()
          private val framer = Iap2Csm.Framer()
-@@ -864,9 +966,15 @@
+@@ -864,9 +1038,15 @@
                      flush()
                  }
              } catch (e: IOException) {
@@ -1325,7 +1700,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
              } finally {
                  runCatching { stream.close() }
              }
-@@ -886,7 +994,9 @@
+@@ -886,7 +1066,9 @@
                      }
                      is Iap2Link.Event.FileTransfer -> Unit
                      is Iap2Link.Event.Dead -> {
@@ -1336,7 +1711,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
                          stop()
                          return
                      }
-@@ -899,6 +1009,7 @@
+@@ -899,6 +1081,7 @@
                  Iap2Messages.REQUEST_CERTIFICATE -> {
                      val cert = try { signers.identity().also { signer = it }.certificate() } catch (e: SignerException) {
                          AppLog.w("CarPlayWireless: MFi cert failed (${e.message})")
@@ -1344,7 +1719,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
                          stop()
                          return
                      }
-@@ -910,14 +1021,19 @@
+@@ -910,14 +1093,19 @@
                          (signer ?: throw SignerException("no certificate was read")).sign(challenge)
                      } catch (e: SignerException) {
                          AppLog.w("CarPlayWireless: MFi sign failed (${e.message})")
@@ -1365,7 +1740,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
                      stop()
                  }
                  Iap2Messages.START_IDENTIFICATION -> sendFrame(buildWirelessIdentification())
-@@ -931,6 +1047,7 @@
+@@ -931,6 +1119,7 @@
                          sendFrame(buildWirelessIdentification())
                      } else {
                          AppLog.w("CarPlayWireless: BT iAP2 identification rejected")
@@ -1373,7 +1748,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
                      }
                  }
                  Iap2Messages.REQUEST_WIFI_INFORMATION -> sendWifiInformation()
-@@ -994,8 +1111,10 @@
+@@ -994,8 +1183,10 @@
          private fun sendWifiInformation() {
              AppLog.i("CarPlayWireless: sending WiFiInformation (ssid='${wifi.ssid}', ch=${wifi.channel})")
              sendFrame(Iap2Messages.wifiInformation(wifi.ssid, wifi.passphrase, wifi.channel))
@@ -3678,6 +4053,46 @@ diff -ruN a/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynati
          val resources = ((info["modes"] as PlistValue.Dict)["resources"] as PlistValue.Items).items.map { it as PlistValue.Dict }
          assertEquals(listOf(PlistValue.Integer(2), PlistValue.Integer(2)), resources.map { it["transferType"] })
      }
+diff -ruN a/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayControlProbeTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayControlProbeTest.kt
+--- /dev/null
++++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayControlProbeTest.kt
+@@ -0,0 +1,36 @@
++package com.andrerinas.openheadunit.connection.carplaynative.wireless
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class CarPlayControlProbeTest {
++
++    @Test
++    fun `connect probe request matches DiPlay format`() {
++        val req = CarPlayControlProbe.connectRequest(
++            host = "192.168.43.55",
++            port = 54123,
++            sourceVersion = "320.17",
++            deviceId = "aa:bb:cc:dd:ee:ff",
++        )
++        assertEquals(
++            "GET /ctrl-int/1/connect HTTP/1.1\r\n" +
++                "Host: 192.168.43.55:54123\r\n" +
++                "User-Agent: AirPlay/320.17\r\n" +
++                "AirPlay-Receiver-Device-ID: AABBCCDDEEFF\r\n" +
++                "Connection: close\r\n" +
++                "\r\n",
++            req,
++        )
++    }
++
++    @Test
++    fun `outcome recognises 2xx status lines`() {
++        assertTrue(CarPlayControlProbe.Outcome("HTTP/1.1 200 OK", 1).ok)
++        assertTrue(CarPlayControlProbe.Outcome("HTTP/1.1 204 No Content", 2).ok)
++        assertFalse(CarPlayControlProbe.Outcome("HTTP/1.1 404 Not Found", 3).ok)
++        assertFalse(CarPlayControlProbe.Outcome(null, 7, "ConnectException").ok)
++    }
++}
 diff -ruN a/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLinkPolicyTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLinkPolicyTest.kt
 --- a/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLinkPolicyTest.kt
 +++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLinkPolicyTest.kt

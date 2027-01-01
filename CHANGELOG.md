@@ -1,5 +1,13 @@
 # Changelog
 
+### 1.0.0.8-test · 测试版 — CarPlay 车机版（Android 4.4.2）
+- 参考 DiPlay 修复无线 CarPlay 连接可靠性（重点针对「车机热点」模式）：
+  - **车机热点未开时主动拉起**：`WifiNetworkInfo` 命名网络首轮等待（约 1.5 秒）未找到设置的热点后，调用新增 `CarHotspotController.ensureHotspot`，优先以隐藏 API `setWifiApEnabled(WifiConfiguration, true)` 按设置里的 SSID / 密码（默认 `ca` / `123456789`，WPA2-PSK/CCMP）配置并开启车机热点，失败回退现有 `HotspotManager`，随后再等待约 6 秒；不再直接以「未连接到网络」失败
+  - **以车机实际热点配置为准**：热点接口生效时读取系统 `getWifiApConfiguration`，实际 SSID 与设置不一致时采用系统热点的 SSID / 密码 / 信道并在日志给出差异提示，避免把不存在的热点名发给 iPhone
+  - **主动发送 `/ctrl-int/1/connect` 探测**：mDNS 发现 iPhone `_carplay-ctrl._tcp` 控制服务后启动后台线程 `carplay-ctrl-probe`，按 DiPlay 格式发送 `GET /ctrl-int/1/connect`（`User-Agent: AirPlay/320.17`、`AirPlay-Receiver-Device-ID`），最多 7 次、间隔 1.5 秒、连接/读取超时 3 秒，并绑定车机热点源地址；成功、被拒、重试失败均写入日志，不打断 AirPlay 监听
+  - 停止无线会话、用户退出或 AirPlay 会话建立后自动取消探测线程；新增单测 `CarPlayControlProbeTest`
+- 版本号 `1.0.0.8`（versionCode 451），可直接覆盖 1.0.0.7（450）；仍为测试版，待实车复测
+
 ### 1.0.0.7-test · 测试版 — CarPlay 车机版（Android 4.4.2）
 - 新增「垃圾清理」界面（`JunkCleanActivity`）：打开即扫描公共存储（/sdcard），按类别列出可清理的垃圾文件与大小，支持勾选单项或整类、`重新扫描`、删除前二次确认，删除后显示实际删除项数与释放空间并自动重扫，结果写入应用日志（关键字 `JunkClean`）
 - 扫描类别：临时/日志文件（.tmp / .temp / .log / .bak / .dmp / .crash / .chk / .cache）、安装包残留（.apk）、空文件夹（以上三类默认勾选）；缩略图缓存（`.thumbnails` 等目录）、其他应用的外部缓存（`Android/data/<其他应用>/cache`，默认不勾选）

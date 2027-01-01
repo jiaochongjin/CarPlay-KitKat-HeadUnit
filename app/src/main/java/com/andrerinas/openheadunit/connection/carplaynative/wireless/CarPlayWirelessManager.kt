@@ -118,6 +118,8 @@ class CarPlayWirelessManager(
 
     private var server: AirPlayServer? = null
     private var mdns: CarPlayMdnsResponder? = null
+    @Volatile
+    private var controlProbe: Thread? = null
     private var bluetooth: CarPlayBluetoothIap2? = null
     private var multicastLock: WifiManager.MulticastLock? = null
     private var p2pManager: WifiP2pManager? = null
@@ -296,7 +298,13 @@ class CarPlayWirelessManager(
             startLocalHotspotIfSupported()
             waitForWifiNetwork().also { if (it == null) stopLocalHotspot() }
         } else {
-            waitForNamedNetwork(config)
+            waitForNamedNetwork(config, attempts = 5) ?: run {
+                // DiPlay-style: the car hotspot is not up (or not configured) yet. Bring it up with
+                // the configured SSID/password instead of failing with "no active Wi-Fi".
+                AppLog.i("CarPlayWireless: named network '${config.ssid}' not available yet; trying to start the car hotspot")
+                CarHotspotController.ensureHotspot(appContext, config.ssid, config.password)
+                waitForNamedNetwork(config, attempts = 20)
+            }
         }
         if (generation.get() != startedAt) {
             AppLog.i("CarPlayWireless: start overtaken by a stop; this one builds nothing")
@@ -350,6 +358,7 @@ class CarPlayWirelessManager(
                     val detail = if (base != null) appContext.getString(R.string.cp_wireless_detail_iphone, base, svc.address.hostAddress)
                     else appContext.getString(R.string.cp_wireless_detail_iphone_only, svc.address.hostAddress)
                     CarPlayWirelessProgressTracker.advance(CarPlayWirelessStage.PHONE_ON_NETWORK, detail)
+                    startControlProbe(svc, wifi.ipv4, macText, startedAt)
                 },
             )
             responder.start()
@@ -424,6 +433,8 @@ class CarPlayWirelessManager(
             // so the iPhone does not auto-reconnect 2 seconds later and can rejoin normal Wi-Fi.
             // Tapping "Start Wireless CarPlay" on the Home screen calls start() again cleanly.
             stoppedByUser = true
+            controlProbe?.interrupt()
+            controlProbe = null
             onUserStop()
             close()
         }
@@ -444,6 +455,8 @@ class CarPlayWirelessManager(
         server = null
         stopLocalHotspot()
         releaseMulticastLock()
+        controlProbe?.interrupt()
+        controlProbe = null
         progressNetworkDetail = null
         CarPlayWirelessProgressTracker.clear()
     }
@@ -519,6 +532,44 @@ class CarPlayWirelessManager(
         )
         activeIap2Runner = runner
         runner.start()
+    }
+
+    /**
+     * 参考 DiPlay：找到 iPhone 的 `_carplay-ctrl._tcp` 控制服务后主动发 `/ctrl-int/1/connect`，
+     * 促使其立即连接本机 AirPlay 端口；失败只记日志，不打断监听。
+     */
+    private fun startControlProbe(
+        svc: CarPlayMdnsResponder.PhoneService,
+        source: Inet4Address,
+        deviceId: String,
+        probeGeneration: Int,
+    ) {
+        controlProbe?.interrupt()
+        val t = Thread({
+            AppLog.i("CarPlayWireless: control probe -> ${svc.address.hostAddress}:${svc.port}")
+            val outcome = CarPlayControlProbe.probe(
+                address = svc.address,
+                port = svc.port,
+                sourceAddress = source,
+                deviceId = deviceId,
+                isCancelled = {
+                    !running.get() || isLive || generation.get() != probeGeneration || stoppedByUser
+                },
+                onAttemptFailed = { attempt, errorClass ->
+                    AppLog.w("CarPlayWireless: control probe attempt $attempt failed ($errorClass)")
+                },
+            )
+            if (outcome.statusLine != null) {
+                if (outcome.ok) {
+                    AppLog.i("CarPlayWireless: control probe accepted (${outcome.statusLine}, attempt ${outcome.attempts})")
+                } else {
+                    AppLog.w("CarPlayWireless: control probe rejected (${outcome.statusLine}, attempt ${outcome.attempts})")
+                }
+            } else {
+                AppLog.w("CarPlayWireless: control probe gave up after ${outcome.attempts} attempt(s) (${outcome.errorClass ?: "no response"})")
+            }
+        }, "carplay-ctrl-probe").apply { isDaemon = true; start() }
+        controlProbe = t
     }
 
     private inner class WirelessAirPlayEvents : AirPlayServer.Listener {
@@ -740,9 +791,9 @@ class CarPlayWirelessManager(
     }
 
     /** Waits for the named network as [waitForWifiNetwork] does; any refusal but a missing address ends it at once. */
-    private fun waitForNamedNetwork(config: LinkConfig): WifiNetworkInfo? {
+    private fun waitForNamedNetwork(config: LinkConfig, attempts: Int = 15): WifiNetworkInfo? {
         var refusal = CarPlayWirelessLinkPolicy.Refusal.NO_ADDRESS
-        repeat(15) {
+        repeat(attempts) {
             when (val pick = resolveNamedNetwork(config)) {
                 is CarPlayWirelessLinkPolicy.Pick.Use -> return namedNetworkInfo(pick)
                 is CarPlayWirelessLinkPolicy.Pick.Refuse -> {
@@ -785,12 +836,33 @@ class CarPlayWirelessManager(
     @Suppress("DEPRECATION")
     private fun namedNetworkInfo(pick: CarPlayWirelessLinkPolicy.Pick.Use): WifiNetworkInfo {
         val ipv4 = InetAddress.getByName(pick.ipv4) as Inet4Address
+        var ssid = pick.ssid
+        var passphrase = pick.passphrase
         val channel = if (pick.station) {
             val info = runCatching { (appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)?.connectionInfo }.getOrNull()
             channelOf(Build.VERSION.SDK_INT) { info?.frequency }
-        } else 0
-        AppLog.i("CarPlayWireless: named network '${pick.ssid}' on ${pick.interfaceName} (${pick.ipv4}, ch=$channel)")
-        return WifiNetworkInfo(ipv4, listOf(pick.ipv4), pick.ssid, pick.passphrase, channel)
+        } else {
+            // Car hotspot interface: trust the hotspot configuration the unit actually runs, not only
+            // the value typed into the app (DiPlay reads the same system AP configuration). Some units
+            // ignore setWifiApEnabled(config) and keep their own SSID; telling the iPhone the wrong
+            // SSID leaves it joining nothing.
+            val actual = CarHotspotController.readApConfig(appContext)
+            if (actual != null) {
+                AppLog.i("CarPlayWireless: car hotspot config ${CarHotspotController.describe(actual)}")
+                if (actual.ssid != ssid) {
+                    AppLog.w("CarPlayWireless: configured SSID '$ssid' differs from active car hotspot '${actual.ssid}'; using the active hotspot")
+                    ssid = actual.ssid
+                    passphrase = actual.passphrase ?: passphrase
+                } else if (actual.passphrase != null) {
+                    passphrase = actual.passphrase
+                }
+                actual.channel
+            } else {
+                0
+            }
+        }
+        AppLog.i("CarPlayWireless: named network '$ssid' on ${pick.interfaceName} (${pick.ipv4}, ch=$channel, hotspot=${!pick.station})")
+        return WifiNetworkInfo(ipv4, listOf(pick.ipv4), ssid, passphrase, channel)
     }
 
     private fun resolveWifiNetwork(): WifiNetworkInfo? {
