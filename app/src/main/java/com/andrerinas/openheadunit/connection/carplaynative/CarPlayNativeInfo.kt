@@ -1,5 +1,8 @@
 package com.andrerinas.openheadunit.connection.carplaynative
 
+import android.content.Context
+import com.andrerinas.openheadunit.App
+import com.andrerinas.openheadunit.BuildConfig
 import com.andrerinas.openheadunit.connection.carplaybox.CarPlayBoxMessages
 import com.andrerinas.openheadunit.connection.carplaynative.airplay.InfoPlist
 import com.andrerinas.openheadunit.utils.CarPlayDpiPolicy
@@ -13,7 +16,21 @@ class CarPlayNativeProduct(
     val manufacturer: String,
     val firmwareVersion: String,
     val hardwareVersion: String,
-)
+) {
+    companion object {
+        /**
+         * What native CarPlay reports as the accessory / vehicle name (iPhone shows it in the car list).
+         * Follows 设置 → 车辆信息 → 显示名称, whose default is the app name ("CarPlay 车机版"), instead of
+         * the upstream "Open Headunit".
+         */
+        fun fromContext(context: Context): CarPlayNativeProduct {
+            val ctx = context.applicationContext
+            val name = runCatching { App.provide(ctx).settings.vehicleDisplayName.trim() }
+                .getOrNull()?.takeIf { it.isNotEmpty() } ?: "CarPlay"
+            return CarPlayNativeProduct(name, "Openheadunit1,1", name, BuildConfig.VERSION_NAME, "1.0")
+        }
+    }
+}
 
 /**
  * User-configurable session options forwarded into the CarPlay `/info` plist.

@@ -1,7 +1,7 @@
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/build.gradle.kts carplay-442/app/build.gradle.kts
 --- a/app/build.gradle.kts
 +++ carplay-442/app/build.gradle.kts
-@@ -93,11 +93,15 @@
+@@ -93,11 +93,16 @@
          // installs, testers) and existing users just get a normal update. Only the display name
          // changed to Open Headunit. The code package and namespace stay openheadunit, so the
          // applicationId deliberately differs from the namespace, like com.google.talk for Hangouts.
@@ -15,8 +15,9 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
 +        // 版本号从 1.0.0.0 起（四段式）；versionCode 保持单调递增，高于上一测试版 4.4.2(442) 以便覆盖安装。
 +        // 1.0.0.1：默认无线链路改为车机热点（NAMED_NETWORK），默认热点名称 ca / 密码 123456789。
 +        // 1.0.0.2：修复二次连接失败（内置离线身份自检/自愈、无线音频延迟表补全、重装后蓝牙 MAC 保持稳定）。
-+        versionCode = 445
-+        versionName = "1.0.0.2"
++        // 1.0.0.3：车机在 iPhone CarPlay 中显示的名称不再写死 Open Headunit，跟随「显示名称」设置，默认应用名 CarPlay 车机版。
++        versionCode = 446
++        versionName = "1.0.0.3"
          setProperty("archivesBaseName", "${applicationId}_${versionName}")
          testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
          multiDexEnabled = true
@@ -213,10 +214,54 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      private fun dispatchCarPlayKey(keyCode: Int, isDown: Boolean): Boolean {
          val btLink = App.provide(this).commManager.btMediaLinkForKeys()
          val report = CarPlayHidInput.reportForKey(
+diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeAndroid.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeAndroid.kt
+--- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeAndroid.kt
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeAndroid.kt
+@@ -172,7 +172,7 @@
+                     aaSessionLive = aaSessionLive(),
+                 )
+             },
+-            product = CarPlayNativeProduct("Open Headunit", "OpenHeadunit1,1", "Open Headunit", BuildConfig.VERSION_NAME, "1.0"),
++            product = CarPlayNativeProduct.fromContext(context),
+             displaySize = { com.andrerinas.openheadunit.utils.CarPlayScreenSize.display(context, app.settings) },
+             densityDpi = { metrics.densityDpi },
+             options = { optionsFor(context, app.settings) },
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeInfo.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeInfo.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeInfo.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeInfo.kt
-@@ -30,7 +30,8 @@
+@@ -1,5 +1,8 @@
+ package com.andrerinas.openheadunit.connection.carplaynative
+ 
++import android.content.Context
++import com.andrerinas.openheadunit.App
++import com.andrerinas.openheadunit.BuildConfig
+ import com.andrerinas.openheadunit.connection.carplaybox.CarPlayBoxMessages
+ import com.andrerinas.openheadunit.connection.carplaynative.airplay.InfoPlist
+ import com.andrerinas.openheadunit.utils.CarPlayDpiPolicy
+@@ -13,7 +16,21 @@
+     val manufacturer: String,
+     val firmwareVersion: String,
+     val hardwareVersion: String,
+-)
++) {
++    companion object {
++        /**
++         * What native CarPlay reports as the accessory / vehicle name (iPhone shows it in the car list).
++         * Follows 设置 → 车辆信息 → 显示名称, whose default is the app name ("CarPlay 车机版"), instead of
++         * the upstream "Open Headunit".
++         */
++        fun fromContext(context: Context): CarPlayNativeProduct {
++            val ctx = context.applicationContext
++            val name = runCatching { App.provide(ctx).settings.vehicleDisplayName.trim() }
++                .getOrNull()?.takeIf { it.isNotEmpty() } ?: "CarPlay"
++            return CarPlayNativeProduct(name, "Openheadunit1,1", name, BuildConfig.VERSION_NAME, "1.0")
++        }
++    }
++}
+ 
+ /**
+  * User-configurable session options forwarded into the CarPlay `/info` plist.
+@@ -30,7 +47,8 @@
      val oemIcons: List<InfoPlist.Icon> = emptyList(),
  ) {
      companion object {
@@ -327,7 +372,17 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
  import com.andrerinas.openheadunit.connection.carplaynative.CarPlayIdentityFile
  import com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeInfo
  import com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeManager
-@@ -233,15 +234,27 @@
+@@ -78,7 +79,8 @@
+     private val storage = AirPlayStorage(
+         File(CarPlayIdentityFile.privateDir(appContext), "carplay/airplay"),
+     )
+-    private val product = CarPlayNativeProduct("Open Headunit", "OpenHeadunit1,1", "Open Headunit", BuildConfig.VERSION_NAME, "1.0")
++    // Read per use so a changed 显示名称 setting applies on the next connection.
++    private val product: CarPlayNativeProduct get() = CarPlayNativeProduct.fromContext(appContext)
+     private val base64: (String) -> ByteArray = { android.util.Base64.decode(it, android.util.Base64.DEFAULT) }
+ 
+     private val running = AtomicBoolean(false)
+@@ -233,15 +235,27 @@
              return true
          }
          signerRevision = CarPlaySigners.revision.get()
@@ -357,7 +412,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          activeConfig = config
          val wifi = if (config.link == CarPlayWirelessLink.WIFI_DIRECT) {
              startLocalHotspotIfSupported()
-@@ -748,6 +761,16 @@
+@@ -748,6 +762,16 @@
          val saved = prefs.getString(KEY_BT_MAC, null)
          parseMac(saved)?.let { return it to false }
  
@@ -374,7 +429,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          val generated = ByteArray(6)
          SecureRandom().nextBytes(generated)
          generated[0] = ((generated[0].toInt() and 0xFC) or 0x02).toByte()
-@@ -755,6 +778,16 @@
+@@ -755,6 +779,16 @@
          return generated to false
      }
  
@@ -520,7 +575,15 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt
-@@ -1029,29 +1029,29 @@
+@@ -13,6 +13,7 @@
+ import android.location.Location
+ import android.media.AudioManager
+ import android.os.Build
++import com.andrerinas.openheadunit.R
+ import com.andrerinas.openheadunit.aap.DimPolicy
+ import com.andrerinas.openheadunit.input.InputAction
+ import com.andrerinas.openheadunit.input.InputActionCodec
+@@ -1029,29 +1030,29 @@
          get() = prefs.getBoolean("keep-dummy-vpn-during-session", false)
          set(value) { prefs.edit().putBoolean("keep-dummy-vpn-during-session", value).apply() }
  
@@ -559,7 +622,16 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          set(value) { prefs.edit().putString(KEY_CARPLAY_NETWORK_PASSWORD, value).apply() }
  
      /**
-@@ -1501,8 +1501,10 @@
+@@ -1416,7 +1417,7 @@
+         // Cosmetic: the phone shows this in its connection history and on the Android Auto
+         // welcome screen. It is not the reported manufacturer, which stays "Google" unless
+         // the user picks a real car brand — see the car step in OnboardingActivity.
+-        get() = prefs.getString("vehicle-display-name", "Open Headunit")!!
++        get() = prefs.getString("vehicle-display-name", null)?.takeIf { it.isNotBlank() } ?: context.getString(R.string.app_name)
+         set(value) { prefs.edit().putString("vehicle-display-name", value).apply() }
+ 
+     var vehicleMake: String
+@@ -1501,8 +1502,10 @@
          get() = prefs.getBoolean("gal-compatibility-mode", false)
          set(value) { prefs.edit().putBoolean("gal-compatibility-mode", value).apply() }
  
@@ -571,7 +643,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          set(value) { prefs.edit().putInt("fps-limit", value).apply() }
  
      /**
-@@ -1710,8 +1712,8 @@
+@@ -1710,8 +1713,8 @@
  
      /**
       * Which projection platform(s) the user uses. Drives which settings, wizard steps, and
@@ -582,7 +654,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
       */
      enum class ProjectionPlatform(val key: String) {
          ANDROID_AUTO("android_auto"),
-@@ -1730,13 +1732,9 @@
+@@ -1730,13 +1733,9 @@
          get() {
              val stored = ProjectionPlatform.fromKey(prefs.getString("projection-platform", null))
              if (stored != null) return stored
@@ -599,7 +671,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          }
          set(value) {
              prefs.edit().putString("projection-platform", value.key).apply()
-@@ -1979,11 +1977,11 @@
+@@ -1979,11 +1978,11 @@
          set(value) { prefs.edit().putInt("auto-connect-delay-seconds", value).apply() }
  
      var autoStartOnUsb: Boolean
@@ -613,7 +685,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          set(value) { prefs.edit().putBoolean("auto-start-on-boot", value).apply() }
  
      /** With [autoStartOnBoot], start only the service and leave the screen to the phone connecting. */
-@@ -2549,6 +2547,9 @@
+@@ -2549,6 +2548,9 @@
          const val KEY_ALLOW_EXTERNAL_CONFIGURATION = "allow-external-configuration"
          const val KEY_NAVIGATION_UPDATE_SHARE_PACKAGES = "navigation-update-share-packages"
          const val KEY_CARPLAY_NETWORK_PASSWORD = "carplay-network-password"
@@ -623,7 +695,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          const val KEY_LOG_SOURCE = "log-source"
          const val KEY_LOG_LOCATION = "log-location"
          /** Persist whether log capture should be active across restarts. */
-@@ -2617,7 +2618,7 @@
+@@ -2617,7 +2619,7 @@
              } else {
                  context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
              }
@@ -632,7 +704,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          }
  
          /**
-@@ -2764,7 +2765,7 @@
+@@ -2764,7 +2766,7 @@
              } else {
                  context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
              }
@@ -681,6 +753,15 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      <string name="remove">移除</string>
      <string name="usb">USB</string>
      <string name="wifi">WiFi</string>
+@@ -720,7 +720,7 @@
+     <string name="category_head_unit">车机</string>
+     <string name="vehicle_display_name_label">显示名称</string>
+     <string name="vehicle_display_name_description">在手机上显示的车辆名称。</string>
+-    <string name="vehicle_display_name_help">这辆车的名称。应用每次连接时都会把它发送给 Android Auto，手机会显示它。更改会在下次连接时生效。</string>
++    <string name="vehicle_display_name_help">这辆车的名称。默认使用应用名称「CarPlay 车机版」。应用每次连接时都会把它发送给 CarPlay / Android Auto，手机会显示它；更改会在下次连接时生效。</string>
+     <string name="vehicle_make_label">制造商</string>
+     <string name="vehicle_make_description">车辆制造商（例如 Honda、Toyota）。</string>
+     <string name="vehicle_make_help">应用发送给 Android Auto 的汽车制造商。真实的汽车品牌会在 Android Auto 的退出按钮上显示该品牌的徽标，但这样 Android Auto 就不再列出从 Play 商店之外安装的应用。改回“Google”即可重新列出这些应用。更改会在下次连接时生效。</string>
 @@ -897,10 +897,23 @@
      <string name="carplay_native_description">实验性。需要 iOS 17，以及 MFi 芯片或你自己的 Apple 身份。</string>
      <string name="carplay_native_unavailable_api">需要 Android 5.0 或更高版本</string>
@@ -790,6 +871,15 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      <string name="remove">Remove</string>
      <string name="usb">USB</string>
      <string name="wifi">WiFi</string>
+@@ -1495,7 +1495,7 @@
+     <string name="category_head_unit">Head Unit</string>
+     <string name="vehicle_display_name_label">Display name</string>
+     <string name="vehicle_display_name_description">Name shown on your phone for this vehicle.</string>
+-    <string name="vehicle_display_name_help">The name of this car. The app sends it to Android Auto at each connection, and the phone shows it. A change applies at the next connection.</string>
++    <string name="vehicle_display_name_help">The name of this car. Defaults to the app name. The app sends it to CarPlay and Android Auto at each connection, and the phone shows it. A change applies at the next connection.</string>
+     <string name="vehicle_make_label">Make</string>
+     <string name="vehicle_make_description">Vehicle manufacturer (e.g. Honda, Toyota).</string>
+     <string name="vehicle_make_help">The car maker that the app sends to Android Auto. A real car brand shows that brand\'s logo on the Android Auto exit button, but Android Auto then stops listing apps installed from outside the Play Store. Set it back to \"Google\" to get those apps listed again. A change applies at the next connection.</string>
 @@ -1789,10 +1789,23 @@
      <string name="carplay_native_description">Experimental. iOS 17 and an MFi chip or your Apple identity.</string>
      <string name="carplay_native_unavailable_api">Needs Android 5.0 or later</string>

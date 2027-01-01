@@ -172,7 +172,7 @@ object CarPlayNativeWiring {
                     aaSessionLive = aaSessionLive(),
                 )
             },
-            product = CarPlayNativeProduct("Open Headunit", "OpenHeadunit1,1", "Open Headunit", BuildConfig.VERSION_NAME, "1.0"),
+            product = CarPlayNativeProduct.fromContext(context),
             displaySize = { com.andrerinas.openheadunit.utils.CarPlayScreenSize.display(context, app.settings) },
             densityDpi = { metrics.densityDpi },
             options = { optionsFor(context, app.settings) },

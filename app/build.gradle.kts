@@ -100,8 +100,9 @@ android {
         // 版本号从 1.0.0.0 起（四段式）；versionCode 保持单调递增，高于上一测试版 4.4.2(442) 以便覆盖安装。
         // 1.0.0.1：默认无线链路改为车机热点（NAMED_NETWORK），默认热点名称 ca / 密码 123456789。
         // 1.0.0.2：修复二次连接失败（内置离线身份自检/自愈、无线音频延迟表补全、重装后蓝牙 MAC 保持稳定）。
-        versionCode = 445
-        versionName = "1.0.0.2"
+        // 1.0.0.3：车机在 iPhone CarPlay 中显示的名称不再写死 Open Headunit，跟随「显示名称」设置，默认应用名 CarPlay 车机版。
+        versionCode = 446
+        versionName = "1.0.0.3"
         setProperty("archivesBaseName", "${applicationId}_${versionName}")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         multiDexEnabled = true

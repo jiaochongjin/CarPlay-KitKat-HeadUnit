@@ -79,7 +79,8 @@ class CarPlayWirelessManager(
     private val storage = AirPlayStorage(
         File(CarPlayIdentityFile.privateDir(appContext), "carplay/airplay"),
     )
-    private val product = CarPlayNativeProduct("Open Headunit", "OpenHeadunit1,1", "Open Headunit", BuildConfig.VERSION_NAME, "1.0")
+    // Read per use so a changed 显示名称 setting applies on the next connection.
+    private val product: CarPlayNativeProduct get() = CarPlayNativeProduct.fromContext(appContext)
     private val base64: (String) -> ByteArray = { android.util.Base64.decode(it, android.util.Base64.DEFAULT) }
 
     private val running = AtomicBoolean(false)

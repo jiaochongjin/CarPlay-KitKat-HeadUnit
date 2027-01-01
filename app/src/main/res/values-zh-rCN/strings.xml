@@ -720,7 +720,7 @@
     <string name="category_head_unit">车机</string>
     <string name="vehicle_display_name_label">显示名称</string>
     <string name="vehicle_display_name_description">在手机上显示的车辆名称。</string>
-    <string name="vehicle_display_name_help">这辆车的名称。应用每次连接时都会把它发送给 Android Auto，手机会显示它。更改会在下次连接时生效。</string>
+    <string name="vehicle_display_name_help">这辆车的名称。默认使用应用名称「CarPlay 车机版」。应用每次连接时都会把它发送给 CarPlay / Android Auto，手机会显示它；更改会在下次连接时生效。</string>
     <string name="vehicle_make_label">制造商</string>
     <string name="vehicle_make_description">车辆制造商（例如 Honda、Toyota）。</string>
     <string name="vehicle_make_help">应用发送给 Android Auto 的汽车制造商。真实的汽车品牌会在 Android Auto 的退出按钮上显示该品牌的徽标，但这样 Android Auto 就不再列出从 Play 商店之外安装的应用。改回“Google”即可重新列出这些应用。更改会在下次连接时生效。</string>

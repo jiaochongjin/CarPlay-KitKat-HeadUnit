@@ -1,5 +1,10 @@
 # Changelog
 
+### 1.0.0.3-test · 测试版 — CarPlay 车机版（Android 4.4.2）
+- 车机在 iPhone 上显示的名称不再写死为 `Open Headunit`：原生 CarPlay（有线/无线）上报的配件名与厂商名改为读取 设置 → 车辆信息 → 显示名称（`Settings.vehicleDisplayName`），每次连接时读取，改完下次连接生效；未设置过时默认使用应用名称（中文界面为「CarPlay 车机版」）
+- 显示名称设置的缺省值由 `Open Headunit` 改为应用名，并更新设置页帮助文案（说明同时用于 CarPlay 与 Android Auto）
+- 版本号 `1.0.0.3`（versionCode 446），可直接覆盖 1.0.0.2（445）
+
 ### 1.0.0.2-test · 测试版 — CarPlay 车机版（Android 4.4.2）
 - 修复「第一次能连上、之后再连就失败」：`CarPlayBundledIdentity.seed` 改为先校验已有身份文件能否解析并签名，损坏或半写入（车机突然断电等）时自动用 APK 内置离线身份覆盖恢复；`CarPlayWirelessManager.start` 若拿不到签名方会再执行一次内置身份恢复并重试，失败日志会写明证书/密钥文件是否存在及大小
 - 修复 v1.0.0.0 改无线音频格式后遗留的 `/info` 不一致：`InfoPlist.audioLatencies` 的无线分支补齐 `audioFormats` 中声明的全部流（compatibility / default / alert / media / telephony / speechRecognition 及 102 media），避免 iOS 在 `/info` 后因缺少延迟项中止建立会话；`InfoPlistTest` 增加一一对应断言
