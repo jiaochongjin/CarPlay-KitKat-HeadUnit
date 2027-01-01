@@ -13,6 +13,7 @@ import com.andrerinas.openheadunit.BuildConfig
 import com.andrerinas.openheadunit.connection.carplaybox.BoxAudioSink
 import com.andrerinas.openheadunit.connection.carplaybox.BoxVideoSink
 import com.andrerinas.openheadunit.connection.carplaynative.BoxGate
+import com.andrerinas.openheadunit.connection.carplaynative.CarPlayBundledIdentity
 import com.andrerinas.openheadunit.connection.carplaynative.CarPlayIdentityFile
 import com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeInfo
 import com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeManager
@@ -233,15 +234,27 @@ class CarPlayWirelessManager(
             return true
         }
         signerRevision = CarPlaySigners.revision.get()
-        val signer = CarPlaySigners.create(appContext, base64)
+        var signer = CarPlaySigners.create(appContext, base64)
         if (signer == null) {
-            AppLog.i("CarPlayWireless: not started (no MFi signer is set up)")
+            // "Signer: none" on a unit without an MFi chip usually means the private identity files
+            // were lost or damaged (an abrupt ACC-off during the first write, a cleared data folder).
+            // Put the bundled offline identity back and try once more before giving up.
+            val cert = CarPlayIdentityFile.certificateFile(appContext)
+            val key = CarPlayIdentityFile.keyFile(appContext)
+            AppLog.w("CarPlayWireless: no usable MFi signer (cert=${cert.isFile}/${cert.length()}B, key=${key.isFile}/${key.length()}B); restoring the bundled identity")
+            CarPlayBundledIdentity.seed(appContext)
+            signer = CarPlaySigners.create(appContext, base64)
+            if (signer != null) signerRevision = CarPlaySigners.revision.get()
+        }
+        if (signer == null) {
+            AppLog.w("CarPlayWireless: not started (no MFi signer is set up, even after restoring the bundled identity)")
             running.set(false)
             return false
         }
         stoppedByUser = false
         val startedAt = generation.get()
         val config = link()
+        AppLog.i("CarPlayWireless: starting link=${config.link} ssid='${config.ssid}'")
         activeConfig = config
         val wifi = if (config.link == CarPlayWirelessLink.WIFI_DIRECT) {
             startLocalHotspotIfSupported()
@@ -748,12 +761,32 @@ class CarPlayWirelessManager(
         val saved = prefs.getString(KEY_BT_MAC, null)
         parseMac(saved)?.let { return it to false }
 
+        // Derive the stand-in MAC from ANDROID_ID so a reinstall (which clears prefs) keeps the
+        // same deviceID/bluetoothIDs. A changed identity makes the iPhone treat the unit as a new
+        // car while its old CarPlay entry still points at the previous one, and it then refuses to
+        // reconnect. Only when even ANDROID_ID is missing fall back to a random value.
+        stableFallbackBtMac()?.let { text ->
+            val stable = parseMac(text) ?: return@let
+            prefs.edit().putString(KEY_BT_MAC, text).apply()
+            return stable to false
+        }
+
         val generated = ByteArray(6)
         SecureRandom().nextBytes(generated)
         generated[0] = ((generated[0].toInt() and 0xFC) or 0x02).toByte()
         prefs.edit().putString(KEY_BT_MAC, formatMac(generated)).apply()
         return generated to false
     }
+
+    /** A locally administered MAC that stays the same across reinstalls on this unit. */
+    private fun stableFallbackBtMac(): String? = runCatching {
+        val androidId = android.provider.Settings.Secure.getString(appContext.contentResolver, android.provider.Settings.Secure.ANDROID_ID)
+        if (androidId.isNullOrBlank() || androidId == "9774d56d682e549c") return@runCatching null
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest("carplay-bt:$androidId".toByteArray(Charsets.UTF_8))
+        val mac = ByteArray(6) { digest[it] }
+        mac[0] = ((mac[0].toInt() and 0xFC) or 0x02).toByte()
+        formatMac(mac).takeIf { parseMac(it)?.contentEquals(FAKE_BT_MAC) == false }
+    }.getOrNull()
 
     @SuppressLint("MissingPermission")
     private fun startBondedProbe(adapter: BluetoothAdapter, bt: CarPlayBluetoothIap2) {

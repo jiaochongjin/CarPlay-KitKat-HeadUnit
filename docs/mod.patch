@@ -1,7 +1,7 @@
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/build.gradle.kts carplay-442/app/build.gradle.kts
 --- a/app/build.gradle.kts
-+++ carplay-442/app/build.gradle.kts	2027-01-01 16:34:55.103416000 +0800
-@@ -93,11 +93,14 @@
++++ carplay-442/app/build.gradle.kts
+@@ -93,11 +93,15 @@
          // installs, testers) and existing users just get a normal update. Only the display name
          // changed to Open Headunit. The code package and namespace stay openheadunit, so the
          // applicationId deliberately differs from the namespace, like com.google.talk for Hangouts.
@@ -14,14 +14,15 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
 -        versionName = "4.3.0-beta1"
 +        // 版本号从 1.0.0.0 起（四段式）；versionCode 保持单调递增，高于上一测试版 4.4.2(442) 以便覆盖安装。
 +        // 1.0.0.1：默认无线链路改为车机热点（NAMED_NETWORK），默认热点名称 ca / 密码 123456789。
-+        versionCode = 444
-+        versionName = "1.0.0.1"
++        // 1.0.0.2：修复二次连接失败（内置离线身份自检/自愈、无线音频延迟表补全、重装后蓝牙 MAC 保持稳定）。
++        versionCode = 445
++        versionName = "1.0.0.2"
          setProperty("archivesBaseName", "${applicationId}_${versionName}")
          testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
          multiDexEnabled = true
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/AndroidManifest.xml carplay-442/app/src/main/AndroidManifest.xml
 --- a/app/src/main/AndroidManifest.xml
-+++ carplay-442/app/src/main/AndroidManifest.xml	2027-01-01 16:37:55.493768000 +0800
++++ carplay-442/app/src/main/AndroidManifest.xml
 @@ -275,6 +275,11 @@
              android:windowSoftInputMode="stateHidden|adjustResize"
              android:theme="@style/AppTheme" />
@@ -36,7 +37,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
              main screen is singleTask, so any Home intent (picking this app as home from the
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/App.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/App.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/App.kt
-+++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/App.kt	2026-12-31 23:57:59.898247000 +0800
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/App.kt
 @@ -20,6 +20,7 @@
  import androidx.multidex.MultiDex
  import com.andrerinas.openheadunit.main.BackgroundNotification
@@ -72,9 +73,89 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          // Sync auto-start settings to device-protected storage so that
          // BootCompleteReceiver, UsbAttachedActivity, and AutoStartReceiver
          // can read them during locked boot (before user unlock)
+diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayBundledIdentity.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayBundledIdentity.kt
+--- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayBundledIdentity.kt
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayBundledIdentity.kt
+@@ -0,0 +1,76 @@
++package com.andrerinas.openheadunit.connection.carplaynative
++
++import android.content.Context
++import com.andrerinas.openheadunit.utils.AppLog
++
++/**
++ * Ships the experimental MFi accessory identity inside the APK, so native CarPlay (wired and wireless)
++ * has a signer out of the box on a unit with no companion app and no MFi chip.
++ *
++ * Runs once from [com.andrerinas.openheadunit.App.onCreate]. If the user already imported their own
++ * identity ([CarPlayIdentityFile.present]) it is left untouched. Otherwise the two DER blobs bundled
++ * under `assets/offline-mfi/` are written to the private CarPlay identity folder. A missing or empty
++ * asset is skipped; a half-written pair is cleaned up on failure. Every error is logged, never thrown.
++ */
++object CarPlayBundledIdentity {
++
++    private const val ASSET_CERTIFICATE = "offline-mfi/certificate.p7b"
++    private const val ASSET_KEY = "offline-mfi/identity.pk8"
++
++    fun seed(context: Context) {
++        try {
++            if (CarPlayIdentityFile.present(context)) {
++                // A half-written or damaged pair still counts as "present": prove the files parse and
++                // sign before keeping them, otherwise a corrupt identity would leave the unit with no
++                // signer for good (the app would never seed again).
++                val base64: (String) -> ByteArray = { android.util.Base64.decode(it, android.util.Base64.DEFAULT) }
++                if (CarPlayIdentityFile.isValid(context, base64)) {
++                    AppLog.i("CarPlayBundledIdentity: existing identity kept; bundled copy not applied")
++                    return
++                }
++                AppLog.w("CarPlayBundledIdentity: existing identity is unreadable; restoring the bundled copy")
++            }
++
++            val certificate = readAsset(context, ASSET_CERTIFICATE)
++            val key = readAsset(context, ASSET_KEY)
++            if (certificate == null || key == null) {
++                AppLog.w("CarPlayBundledIdentity: bundled identity asset missing or empty; nothing written")
++                return
++            }
++
++            val certFile = CarPlayIdentityFile.certificateFile(context)
++            val keyFile = CarPlayIdentityFile.keyFile(context)
++            certFile.parentFile?.mkdirs()
++            keyFile.parentFile?.mkdirs()
++
++            var wroteKey = false
++            try {
++                certFile.writeBytes(certificate)
++                keyFile.writeBytes(key)
++                wroteKey = true
++            } catch (e: Exception) {
++                // Never leave a half-written pair behind: without both files present() stays false
++                // anyway, but a stale certificate next to a missing key would only confuse triage.
++                if (!wroteKey) {
++                    certFile.delete()
++                    keyFile.delete()
++                }
++                AppLog.e("CarPlayBundledIdentity: failed to write bundled identity (${e.message})", e)
++                return
++            }
++
++            CarPlaySigners.revision.incrementAndGet()
++            AppLog.i("CarPlayBundledIdentity: bundled identity seeded into private storage")
++        } catch (e: Exception) {
++            AppLog.e("CarPlayBundledIdentity: seed aborted (${e.message})", e)
++        }
++    }
++
++    /** Reads one asset; returns null (and logs) when it is missing or empty. */
++    private fun readAsset(context: Context, name: String): ByteArray? = try {
++        context.assets.open(name).use { it.readBytes() }.takeIf { it.isNotEmpty() }
++    } catch (e: Exception) {
++        AppLog.w("CarPlayBundledIdentity: cannot read asset $name (${e.message})")
++        null
++    }
++}
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeActivity.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeActivity.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeActivity.kt
-+++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeActivity.kt	2027-01-01 14:34:19.240317000 +0800
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeActivity.kt
 @@ -3,6 +3,8 @@
  import android.content.BroadcastReceiver
  import android.content.Context
@@ -134,7 +215,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          val report = CarPlayHidInput.reportForKey(
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeInfo.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeInfo.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeInfo.kt
-+++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeInfo.kt	2027-01-01 14:34:06.864041000 +0800
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeInfo.kt
 @@ -30,7 +30,8 @@
      val oemIcons: List<InfoPlist.Icon> = emptyList(),
  ) {
@@ -147,7 +228,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
  
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt
-+++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt	2027-01-01 14:33:49.169799000 +0800
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt
 @@ -124,7 +124,6 @@
                  config.entertainmentSampleRate,
                  config.offerMainHighMedia,
@@ -156,7 +237,28 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
              )
          }
          info += "extendedFeatures" to PlistValue.Items(listOf(text("vocoderInfo"), text("enhancedRequestCarUI")))
-@@ -231,11 +230,16 @@
+@@ -206,12 +205,20 @@
+                 fields += "outputLatencyMicros" to int(outputUs)
+                 return PlistValue.Dict(fields)
+             }
++            // One latency entry per entry audioFormats offers on a wireless session. iOS matches the
++            // two tables while it negotiates the streams; a format without its latency entry can make
++            // the phone drop the setup right after /info.
+             return PlistValue.Items(
+                 listOf(
+                     wirelessEntry(102, "media", null, 80_000L),
++                    wirelessEntry(100, "compatibility", null, 0L),
++                    wirelessEntry(101, "compatibility", null, 0L),
+                     wirelessEntry(100, "telephony", 60_000L, 35_000L),
+                     wirelessEntry(100, "speechRecognition", 60_000L, 35_000L),
+                     wirelessEntry(100, "default", 60_000L, 35_000L),
++                    wirelessEntry(100, "alert", null, 35_000L),
++                    wirelessEntry(100, "media", null, 35_000L),
++                    wirelessEntry(101, "default", null, 35_000L),
+                 ),
+             )
+         }
+@@ -231,11 +238,16 @@
          )
      }
  
@@ -174,7 +276,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      ): PlistValue {
          fun entry(kind: Long, audioType: String, output: Long, input: Long?): PlistValue {
              val fields = mutableListOf<Pair<String, PlistValue>>(
-@@ -244,18 +248,6 @@
+@@ -244,18 +256,6 @@
              if (input != null) fields += "audioInputFormats" to int(input)
              return PlistValue.Dict(fields)
          }
@@ -195,7 +297,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          val pcm = pcmVoice or (if (is48) 0xc000L else 0xc00L)
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLink.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLink.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLink.kt
-+++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLink.kt	2027-01-01 16:33:32.735034000 +0800
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLink.kt
 @@ -3,14 +3,14 @@
  /** Which network wireless CarPlay puts the iPhone on. */
  enum class CarPlayWirelessLink(val id: Int) {
@@ -214,9 +316,84 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
  
          fun byIdOrDefault(id: Int): CarPlayWirelessLink = entries.firstOrNull { it.id == id } ?: DEFAULT
      }
+diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
+--- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
+@@ -13,6 +13,7 @@
+ import com.andrerinas.openheadunit.connection.carplaybox.BoxAudioSink
+ import com.andrerinas.openheadunit.connection.carplaybox.BoxVideoSink
+ import com.andrerinas.openheadunit.connection.carplaynative.BoxGate
++import com.andrerinas.openheadunit.connection.carplaynative.CarPlayBundledIdentity
+ import com.andrerinas.openheadunit.connection.carplaynative.CarPlayIdentityFile
+ import com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeInfo
+ import com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeManager
+@@ -233,15 +234,27 @@
+             return true
+         }
+         signerRevision = CarPlaySigners.revision.get()
+-        val signer = CarPlaySigners.create(appContext, base64)
++        var signer = CarPlaySigners.create(appContext, base64)
+         if (signer == null) {
+-            AppLog.i("CarPlayWireless: not started (no MFi signer is set up)")
++            // "Signer: none" on a unit without an MFi chip usually means the private identity files
++            // were lost or damaged (an abrupt ACC-off during the first write, a cleared data folder).
++            // Put the bundled offline identity back and try once more before giving up.
++            val cert = CarPlayIdentityFile.certificateFile(appContext)
++            val key = CarPlayIdentityFile.keyFile(appContext)
++            AppLog.w("CarPlayWireless: no usable MFi signer (cert=${cert.isFile}/${cert.length()}B, key=${key.isFile}/${key.length()}B); restoring the bundled identity")
++            CarPlayBundledIdentity.seed(appContext)
++            signer = CarPlaySigners.create(appContext, base64)
++            if (signer != null) signerRevision = CarPlaySigners.revision.get()
++        }
++        if (signer == null) {
++            AppLog.w("CarPlayWireless: not started (no MFi signer is set up, even after restoring the bundled identity)")
+             running.set(false)
+             return false
+         }
+         stoppedByUser = false
+         val startedAt = generation.get()
+         val config = link()
++        AppLog.i("CarPlayWireless: starting link=${config.link} ssid='${config.ssid}'")
+         activeConfig = config
+         val wifi = if (config.link == CarPlayWirelessLink.WIFI_DIRECT) {
+             startLocalHotspotIfSupported()
+@@ -748,6 +761,16 @@
+         val saved = prefs.getString(KEY_BT_MAC, null)
+         parseMac(saved)?.let { return it to false }
+ 
++        // Derive the stand-in MAC from ANDROID_ID so a reinstall (which clears prefs) keeps the
++        // same deviceID/bluetoothIDs. A changed identity makes the iPhone treat the unit as a new
++        // car while its old CarPlay entry still points at the previous one, and it then refuses to
++        // reconnect. Only when even ANDROID_ID is missing fall back to a random value.
++        stableFallbackBtMac()?.let { text ->
++            val stable = parseMac(text) ?: return@let
++            prefs.edit().putString(KEY_BT_MAC, text).apply()
++            return stable to false
++        }
++
+         val generated = ByteArray(6)
+         SecureRandom().nextBytes(generated)
+         generated[0] = ((generated[0].toInt() and 0xFC) or 0x02).toByte()
+@@ -755,6 +778,16 @@
+         return generated to false
+     }
+ 
++    /** A locally administered MAC that stays the same across reinstalls on this unit. */
++    private fun stableFallbackBtMac(): String? = runCatching {
++        val androidId = android.provider.Settings.Secure.getString(appContext.contentResolver, android.provider.Settings.Secure.ANDROID_ID)
++        if (androidId.isNullOrBlank() || androidId == "9774d56d682e549c") return@runCatching null
++        val digest = java.security.MessageDigest.getInstance("SHA-256").digest("carplay-bt:$androidId".toByteArray(Charsets.UTF_8))
++        val mac = ByteArray(6) { digest[it] }
++        mac[0] = ((mac[0].toInt() and 0xFC) or 0x02).toByte()
++        formatMac(mac).takeIf { parseMac(it)?.contentEquals(FAKE_BT_MAC) == false }
++    }.getOrNull()
++
+     @SuppressLint("MissingPermission")
+     private fun startBondedProbe(adapter: BluetoothAdapter, bt: CarPlayBluetoothIap2) {
+         Thread({
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilter.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilter.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilter.kt
-+++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilter.kt	2026-12-31 23:57:56.112814000 +0800
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilter.kt
 @@ -21,6 +21,9 @@
          Entry(vendorId = 6353, productId = 11520),
          Entry(vendorId = 6353, productId = 11521),
@@ -229,7 +406,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          Entry(deviceClass = 6, subclass = 1, protocol = 1),
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/main/HomeFragment.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/HomeFragment.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/main/HomeFragment.kt
-+++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/HomeFragment.kt	2027-01-01 16:38:01.359693000 +0800
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/HomeFragment.kt
 @@ -124,6 +124,7 @@
      private lateinit var selfModeTile: View
      private lateinit var usbTile: View
@@ -258,13 +435,14 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          favoriteSlots.forEachIndexed { slot, slotView ->
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt
-+++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt	2027-01-01 16:38:01.379537000 +0800
-@@ -3316,6 +3316,16 @@
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt
+@@ -3316,6 +3316,17 @@
          ))
  
          items.add(SettingItem.SettingEntry(
 +            stableId = "viewLogs",
 +            nameResId = R.string.log_viewer_title,
++            value = "",
 +            descriptionResId = R.string.log_viewer_entry_desc,
 +            searchKeywords = "log viewer in-app ring buffer copy save carplay",
 +            onClick = {
@@ -278,7 +456,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
              value = getString(R.string.export_logs_description),
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/utils/AppLog.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/AppLog.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/utils/AppLog.kt
-+++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/AppLog.kt	2027-01-01 16:37:33.517474000 +0800
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/AppLog.kt
 @@ -143,6 +143,15 @@
      /** Snapshot of the in-memory OPENHU ring buffer, appended to exported logs. */
      fun recentLogSnapshot(): String = ringBuffer.snapshot()
@@ -297,7 +475,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          // LOG_VERBOSE/LOG_DEBUG guard, used to reach SharedPreferences.getInt() through
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/utils/AppLogRingBuffer.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/AppLogRingBuffer.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/utils/AppLogRingBuffer.kt
-+++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/AppLogRingBuffer.kt	2027-01-01 16:37:33.511548000 +0800
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/AppLogRingBuffer.kt
 @@ -61,6 +61,19 @@
          sb.toString()
      }
@@ -320,7 +498,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          head = 0
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/utils/HomeUiHelper.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/HomeUiHelper.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/utils/HomeUiHelper.kt
-+++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/HomeUiHelper.kt	2027-01-01 16:38:01.367900000 +0800
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/HomeUiHelper.kt
 @@ -91,7 +91,7 @@
      )
  
@@ -341,7 +519,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      )
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt
-+++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt	2027-01-01 16:33:32.747693000 +0800
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt
 @@ -1029,29 +1029,29 @@
          get() = prefs.getBoolean("keep-dummy-vpn-during-session", false)
          set(value) { prefs.edit().putBoolean("keep-dummy-vpn-during-session", value).apply() }
@@ -465,7 +643,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          fun syncAutoStartOnUsbToDeviceStorage(context: Context, enabled: Boolean) {
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/res/layout/fragment_home.xml carplay-442/app/src/main/res/layout/fragment_home.xml
 --- a/app/src/main/res/layout/fragment_home.xml
-+++ carplay-442/app/src/main/res/layout/fragment_home.xml	2027-01-01 16:37:55.500545000 +0800
++++ carplay-442/app/src/main/res/layout/fragment_home.xml
 @@ -80,6 +80,17 @@
                  </LinearLayout>
  
@@ -486,7 +664,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
                      <ImageView
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/res/values-zh-rCN/strings.xml carplay-442/app/src/main/res/values-zh-rCN/strings.xml
 --- a/app/src/main/res/values-zh-rCN/strings.xml
-+++ carplay-442/app/src/main/res/values-zh-rCN/strings.xml	2027-01-01 16:37:55.476715000 +0800
++++ carplay-442/app/src/main/res/values-zh-rCN/strings.xml
 @@ -1,5 +1,5 @@
  <resources>
 -    <string name="app_name">Open Headunit</string>
@@ -541,7 +719,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      <string name="home_action_connect_carplay_usb">检查 USB 连接</string>
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/res/values-zh-rTW/strings.xml carplay-442/app/src/main/res/values-zh-rTW/strings.xml
 --- a/app/src/main/res/values-zh-rTW/strings.xml
-+++ carplay-442/app/src/main/res/values-zh-rTW/strings.xml	2026-12-31 23:58:10.884442000 +0800
++++ carplay-442/app/src/main/res/values-zh-rTW/strings.xml
 @@ -1,5 +1,5 @@
  <resources>
 -    <string name="app_name">Open Headunit</string>
@@ -582,7 +760,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      <string name="home_action_connect_carplay_usb">檢查 USB 連線</string>
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/res/values/ic_launcher_background.xml carplay-442/app/src/main/res/values/ic_launcher_background.xml
 --- a/app/src/main/res/values/ic_launcher_background.xml
-+++ carplay-442/app/src/main/res/values/ic_launcher_background.xml	2026-12-31 23:58:17.400072000 +0800
++++ carplay-442/app/src/main/res/values/ic_launcher_background.xml
 @@ -1,4 +1,4 @@
  <?xml version="1.0" encoding="utf-8"?>
  <resources>
@@ -593,7 +771,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
 +</resources>
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/res/values/strings.xml carplay-442/app/src/main/res/values/strings.xml
 --- a/app/src/main/res/values/strings.xml
-+++ carplay-442/app/src/main/res/values/strings.xml	2027-01-01 16:37:55.487045000 +0800
++++ carplay-442/app/src/main/res/values/strings.xml
 @@ -9,7 +9,7 @@
      <string name="bt_manufacturer_devices_title">Devices paired through the head unit</string>
      <string name="bt_manufacturer_devices_message">The head unit saved these devices in its own Bluetooth list:\n\n%1$s\n\nAndroid does not list them as paired. They cannot be selected for Android Bluetooth triggers or phone wake-up here. This saved list does not tell us whether they are connected or whether an Android Auto connection is available.</string>
@@ -650,7 +828,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      <string name="home_action_connect_carplay_usb">Check USB connection</string>
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/res/xml/shortcuts.xml carplay-442/app/src/main/res/xml/shortcuts.xml
 --- a/app/src/main/res/xml/shortcuts.xml
-+++ carplay-442/app/src/main/res/xml/shortcuts.xml	2026-12-31 23:17:53.075998000 +0800
++++ carplay-442/app/src/main/res/xml/shortcuts.xml
 @@ -8,7 +8,7 @@
          android:shortcutLongLabel="@string/shortcut_connect_desc">
          <intent
@@ -716,7 +894,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          </intent>
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/res/xml/usb_device_filter.xml carplay-442/app/src/main/res/xml/usb_device_filter.xml
 --- a/app/src/main/res/xml/usb_device_filter.xml
-+++ carplay-442/app/src/main/res/xml/usb_device_filter.xml	2026-12-31 23:57:56.102325000 +0800
++++ carplay-442/app/src/main/res/xml/usb_device_filter.xml
 @@ -27,6 +27,11 @@
           switch. Without this entry the app was never launched when one was attached (#1261). -->
      <usb-device vendor-id="6353" product-id="20193" />  <!-- 0x18D1:0x4EE1 wireless AA adapter, idle -->
@@ -731,16 +909,18 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          so it is what catches a phone in charging-only or file-transfer mode. It is the loosest
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlistTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlistTest.kt
 --- a/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlistTest.kt
-+++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlistTest.kt	2027-01-01 14:33:55.138476000 +0800
-@@ -12,6 +12,7 @@
++++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlistTest.kt
+@@ -12,7 +12,9 @@
  import org.junit.Assert.assertArrayEquals
  import org.junit.Assert.assertEquals
  import org.junit.Assert.assertFalse
 +import org.junit.Assert.assertNotNull
  import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
  import org.junit.Test
  
-@@ -141,7 +142,16 @@
+ /**
+@@ -141,11 +143,25 @@
          val formats = (info["audioFormats"] as PlistValue.Items).items.map { it as PlistValue.Dict }
          val media = formats.single { it["type"] == PlistValue.Integer(102) }
          assertEquals(PlistValue.Text("media"), media["audioType"])
@@ -758,9 +938,18 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          val latencies = (info["audioLatencies"] as PlistValue.Items).items.map { it as PlistValue.Dict }
          val mediaLatency = latencies.single { it["type"] == PlistValue.Integer(102) }
          assertEquals(PlistValue.Text("media"), mediaLatency["audioType"])
+         assertEquals(PlistValue.Integer(80_000L), mediaLatency["outputLatencyMicros"])
++        // Every offered stream must have its matching latency entry, or iOS can drop the setup.
++        val latencyKeys = latencies.map { it["type"] to it["audioType"] }.toSet()
++        for (entry in formats) {
++            assertTrue("wireless ${entry["audioType"]} latency entry missing", (entry["type"] to entry["audioType"]) in latencyKeys)
++        }
+         val resources = ((info["modes"] as PlistValue.Dict)["resources"] as PlistValue.Items).items.map { it as PlistValue.Dict }
+         assertEquals(listOf(PlistValue.Integer(2), PlistValue.Integer(2)), resources.map { it["transferType"] })
+     }
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLinkPolicyTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLinkPolicyTest.kt
 --- a/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLinkPolicyTest.kt
-+++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLinkPolicyTest.kt	2027-01-01 16:33:32.753021000 +0800
++++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLinkPolicyTest.kt
 @@ -205,8 +205,8 @@
      }
  
@@ -774,7 +963,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
  
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/test/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilterTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilterTest.kt
 --- a/app/src/test/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilterTest.kt
-+++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilterTest.kt	2026-12-31 23:57:56.123335000 +0800
++++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilterTest.kt
 @@ -72,8 +72,9 @@
      }
  
@@ -789,7 +978,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      @Test
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/test/java/com/andrerinas/openheadunit/main/SettingsPendingCopyTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/main/SettingsPendingCopyTest.kt
 --- a/app/src/test/java/com/andrerinas/openheadunit/main/SettingsPendingCopyTest.kt
-+++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/main/SettingsPendingCopyTest.kt	2027-01-01 16:33:32.758589000 +0800
++++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/main/SettingsPendingCopyTest.kt
 @@ -163,52 +163,54 @@
          assertFalse(fields().any { it.name == "advancedSettings" })
      }
@@ -859,7 +1048,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      }
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/test/java/com/andrerinas/openheadunit/utils/AppLogRingBufferTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/utils/AppLogRingBufferTest.kt
 --- a/app/src/test/java/com/andrerinas/openheadunit/utils/AppLogRingBufferTest.kt
-+++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/utils/AppLogRingBufferTest.kt	2027-01-01 16:38:17.352776000 +0800
++++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/utils/AppLogRingBufferTest.kt
 @@ -44,6 +44,18 @@
      }
  

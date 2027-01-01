@@ -1,5 +1,12 @@
 # Changelog
 
+### 1.0.0.2-test · 测试版 — CarPlay 车机版（Android 4.4.2）
+- 修复「第一次能连上、之后再连就失败」：`CarPlayBundledIdentity.seed` 改为先校验已有身份文件能否解析并签名，损坏或半写入（车机突然断电等）时自动用 APK 内置离线身份覆盖恢复；`CarPlayWirelessManager.start` 若拿不到签名方会再执行一次内置身份恢复并重试，失败日志会写明证书/密钥文件是否存在及大小
+- 修复 v1.0.0.0 改无线音频格式后遗留的 `/info` 不一致：`InfoPlist.audioLatencies` 的无线分支补齐 `audioFormats` 中声明的全部流（compatibility / default / alert / media / telephony / speechRecognition 及 102 media），避免 iOS 在 `/info` 后因缺少延迟项中止建立会话；`InfoPlistTest` 增加一一对应断言
+- 重装或清除数据后 `deviceID` 不再随机变化：无真实蓝牙 MAC 时改为由 ANDROID_ID 派生固定的本地管理 MAC 并持久化，避免 iPhone 仍记着旧车机 CarPlay 记录（旧 deviceID / 旧蓝牙）而拒绝重连
+- 启动日志补全：记录当前链路与 SSID（不含密码）、签名方缺失原因，便于在应用内「日志」界面定位
+- 版本号 `1.0.0.2`（versionCode 445），高于 1.0.0.1（444），可直接覆盖安装
+
 ### 1.0.0.1-test · 测试版 — CarPlay 车机版（Android 4.4.2）
 - 默认无线链路由 Wi-Fi Direct 改为车机热点（`CarPlayWirelessLink.DEFAULT = NAMED_NETWORK`），适配 Wi-Fi Direct 不可用的原车机
 - 车机热点默认 SSID 预置为 `ca`、默认 WPA2 密码预置为 `123456789`（`Settings.carPlayNetworkSsid` / `Settings.carPlayNetworkPassword` 缺省值，设置页可修改；已保存过配置的机器以已存值为准）

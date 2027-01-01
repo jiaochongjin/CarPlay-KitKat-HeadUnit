@@ -20,8 +20,15 @@ object CarPlayBundledIdentity {
     fun seed(context: Context) {
         try {
             if (CarPlayIdentityFile.present(context)) {
-                AppLog.i("CarPlayBundledIdentity: existing identity kept; bundled copy not applied")
-                return
+                // A half-written or damaged pair still counts as "present": prove the files parse and
+                // sign before keeping them, otherwise a corrupt identity would leave the unit with no
+                // signer for good (the app would never seed again).
+                val base64: (String) -> ByteArray = { android.util.Base64.decode(it, android.util.Base64.DEFAULT) }
+                if (CarPlayIdentityFile.isValid(context, base64)) {
+                    AppLog.i("CarPlayBundledIdentity: existing identity kept; bundled copy not applied")
+                    return
+                }
+                AppLog.w("CarPlayBundledIdentity: existing identity is unreadable; restoring the bundled copy")
             }
 
             val certificate = readAsset(context, ASSET_CERTIFICATE)

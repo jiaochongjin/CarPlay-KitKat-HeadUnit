@@ -205,12 +205,20 @@ object InfoPlist {
                 fields += "outputLatencyMicros" to int(outputUs)
                 return PlistValue.Dict(fields)
             }
+            // One latency entry per entry audioFormats offers on a wireless session. iOS matches the
+            // two tables while it negotiates the streams; a format without its latency entry can make
+            // the phone drop the setup right after /info.
             return PlistValue.Items(
                 listOf(
                     wirelessEntry(102, "media", null, 80_000L),
+                    wirelessEntry(100, "compatibility", null, 0L),
+                    wirelessEntry(101, "compatibility", null, 0L),
                     wirelessEntry(100, "telephony", 60_000L, 35_000L),
                     wirelessEntry(100, "speechRecognition", 60_000L, 35_000L),
                     wirelessEntry(100, "default", 60_000L, 35_000L),
+                    wirelessEntry(100, "alert", null, 35_000L),
+                    wirelessEntry(100, "media", null, 35_000L),
+                    wirelessEntry(101, "default", null, 35_000L),
                 ),
             )
         }

@@ -14,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -156,6 +157,11 @@ class InfoPlistTest {
         val mediaLatency = latencies.single { it["type"] == PlistValue.Integer(102) }
         assertEquals(PlistValue.Text("media"), mediaLatency["audioType"])
         assertEquals(PlistValue.Integer(80_000L), mediaLatency["outputLatencyMicros"])
+        // Every offered stream must have its matching latency entry, or iOS can drop the setup.
+        val latencyKeys = latencies.map { it["type"] to it["audioType"] }.toSet()
+        for (entry in formats) {
+            assertTrue("wireless ${entry["audioType"]} latency entry missing", (entry["type"] to entry["audioType"]) in latencyKeys)
+        }
         val resources = ((info["modes"] as PlistValue.Dict)["resources"] as PlistValue.Items).items.map { it as PlistValue.Dict }
         assertEquals(listOf(PlistValue.Integer(2), PlistValue.Integer(2)), resources.map { it["transferType"] })
     }

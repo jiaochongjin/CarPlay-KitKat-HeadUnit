@@ -2,7 +2,7 @@
 
 > 基于开源项目 [open-headunit](https://github.com/andreknieriem/open-headunit)（4.3.0-beta1，commit `6b15bdc`）魔改的 **Android 4.4.2（API 19）车机用无线 CarPlay 接收端**。
 >
-> **状态：测试版（真机首测可连上；v1.0.0.0 已修复无声/音量键/卡顿待复测；v1.0.0.1 默认改为车机热点，待实车验证）。** CarPlay 完全由本 App 纯软件实现，**非 Apple 认证**，与 Apple Inc.、Google LLC 无任何隶属或背书关系。
+> **状态：测试版（真机首测可连上；v1.0.0.0 已修复无声/音量键/卡顿待复测；v1.0.0.2 待实车复测：修复二次连接失败、内置身份自检自愈、无线延迟表补全、默认车机热点 ca/123456789）。** CarPlay 完全由本 App 纯软件实现，**非 Apple 认证**，与 Apple Inc.、Google LLC 无任何隶属或背书关系。
 >
 > **真机首测记录**：v4.4.2-test 已在长安锐程 CC 2020 款（非蓝鲸版）inCall 3.0 车机上成功连上无线 CarPlay 并显示画面；反馈问题为「没有声音 / 音量加减会暂停音乐 / 点击界面很卡」，v1.0.0.0 针对这三项修复，仍为测试版，待实车复测。
 
@@ -47,10 +47,10 @@
 ```bash
 # 只构建 github flavor（4.4.2 车机可用；playstore flavor 需要 API 21+，装不上）
 ./gradlew :app:assembleGithubRelease --no-daemon -x lint
-# 产物：app/build/outputs/apk/github/release/com.carplay.kitkat_1.0.0.1.apk
+# 产物：app/build/outputs/apk/github/release/com.carplay.kitkat_1.0.0.2.apk
 
 # 发布命名规则：软件版本号在前（四段式，从 1.0.0.0 起），Android 版本标识放在末尾，例如
-#   CarPlay车机版-v1.0.0.1-测试版-Android4.4.2.apk
+#   CarPlay车机版-v1.0.0.2-测试版-Android4.4.2.apk
 
 # 可选：单元测试（本机未能在 4GB 内存限制下跑完）
 ./gradlew :app:testGithubDebugUnitTest --no-daemon
