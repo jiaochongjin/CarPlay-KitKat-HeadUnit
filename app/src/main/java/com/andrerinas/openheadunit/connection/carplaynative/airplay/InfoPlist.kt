@@ -124,7 +124,6 @@ object InfoPlist {
                 config.entertainmentSampleRate,
                 config.offerMainHighMedia,
                 config.offerOpus,
-                config.wirelessMediaAudio,
             )
         }
         info += "extendedFeatures" to PlistValue.Items(listOf(text("vocoderInfo"), text("enhancedRequestCarUI")))
@@ -231,11 +230,16 @@ object InfoPlist {
         )
     }
 
+    /**
+     * The same table for wired and wireless. Wireless used to advertise AAC-ELD on every type 100/101
+     * stream and AAC-LC on 102; this stack decodes LPCM and AAC-LC only, so an iPhone that took the
+     * AAC-ELD offer left the session connected and silent (`AirPlayAudioRouting` drops those streams).
+     * DiPlay's working stack advertises PCM here and AAC-LC on 102 media only, and this follows it.
+     */
     private fun audioFormats(
         entertainmentRate: Int,
         offerMainHighMedia: Boolean,
         offerOpus: Boolean,
-        wirelessMediaAudio: Boolean,
     ): PlistValue {
         fun entry(kind: Long, audioType: String, output: Long, input: Long?): PlistValue {
             val fields = mutableListOf<Pair<String, PlistValue>>(
@@ -243,18 +247,6 @@ object InfoPlist {
             )
             if (input != null) fields += "audioInputFormats" to int(input)
             return PlistValue.Dict(fields)
-        }
-        if (wirelessMediaAudio) {
-            return PlistValue.Items(
-                listOf(
-                    entry(102, "media", 0xC0_0000L, null),
-                    entry(100, "telephony", 0x0C00_0054L, 0x0C00_0054L),
-                    entry(100, "speechRecognition", 0x0C00_0054L, 0x0C00_0054L),
-                    entry(100, "default", 0x1_0C00_0000L, 0x0C00_0000L),
-                    entry(100, "alert", 0x1_0000_0000L, null),
-                    entry(101, "default", 0x1_0000_0000L, null),
-                ),
-            )
         }
         val is48 = entertainmentRate == 48000
         val pcmVoice = 0x3fcL

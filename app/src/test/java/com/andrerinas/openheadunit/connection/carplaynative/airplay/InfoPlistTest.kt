@@ -12,6 +12,7 @@ import com.andrerinas.openheadunit.connection.carplaynative.crypto.toHex
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -141,7 +142,16 @@ class InfoPlistTest {
         val formats = (info["audioFormats"] as PlistValue.Items).items.map { it as PlistValue.Dict }
         val media = formats.single { it["type"] == PlistValue.Integer(102) }
         assertEquals(PlistValue.Text("media"), media["audioType"])
-        assertEquals(PlistValue.Integer(0xC0_0000L), media["audioOutputFormats"])
+        assertEquals(PlistValue.Integer(0x80_0000L), media["audioOutputFormats"])
+        // Every stream on a wireless session must name a codec the sink decodes (LPCM or AAC-LC),
+        // never AAC-ELD: those packets are dropped and the session is silent.
+        for (entry in formats) for (key in listOf("audioOutputFormats", "audioInputFormats")) {
+            val bits = entry[key]?.asLong ?: continue
+            for (bit in 0 until 63) {
+                if (bits and (1L shl bit) == 0L) continue
+                assertNotNull("wireless ${entry["audioType"]} $key bit $bit", AirPlayAudioRouting.formatFor(1L shl bit).sinkFormat)
+            }
+        }
         val latencies = (info["audioLatencies"] as PlistValue.Items).items.map { it as PlistValue.Dict }
         val mediaLatency = latencies.single { it["type"] == PlistValue.Integer(102) }
         assertEquals(PlistValue.Text("media"), mediaLatency["audioType"])

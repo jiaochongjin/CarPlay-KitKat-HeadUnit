@@ -30,7 +30,8 @@ data class CarPlayNativeOptions(
     val oemIcons: List<InfoPlist.Icon> = emptyList(),
 ) {
     companion object {
-        const val DEFAULT_FPS = 60
+        // Must match Settings.fpsLimit's default; 60 overloads the Android 4.x units this fork targets.
+        const val DEFAULT_FPS = 30
         const val MIN_FPS = 15
         const val MAX_FPS = 60
 

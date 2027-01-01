@@ -1,4 +1,11 @@
 # Changelog
+
+### 1.0.0.0-test · 测试版 — CarPlay 车机版（Android 4.4.2）
+- 修复无线 CarPlay 连上后无声：`InfoPlist.audioFormats` 的无线分支不再把 type 100/101 流声明为 AAC-ELD（`AirPlayAudioRouting` 不解该编码，包被直接丢弃），改为与有线一致的 LPCM 表 + type 102 media AAC-LC（与 DiPlay 实现的 offer 一致）；同步更新 `InfoPlistTest`
+- 修复 CarPlay 界面卡顿：默认帧率上限 `Settings.fpsLimit` 与 `CarPlayNativeOptions.DEFAULT_FPS` 由 60 降为 30
+- 修复按车机音量加减会暂停音乐：`CarPlayNativeActivity.dispatchKeyEvent` 显式拦截 VOLUME_UP / VOLUME_DOWN / VOLUME_MUTE，直接调整媒体音频流音量（`Settings.mediaAudioStream`）并消耗事件，不再落入系统默认分发链
+- 版本号从本版起改为四段式 `1.0.0.0`（versionCode 443，高于上一测试版 4.4.2 / 442，可直接覆盖安装）；发布命名改为「软件版本号在前，Android 版本号放后面」
+
 ### 4.3.0-beta1
 - Apple CarPlay (Native — Hardware MFi Chip): detect and sign Native CarPlay challenges directly with an Apple MFi coprocessor built into the head unit over I2C (`/dev/i2c-*`, no bundled certificates/keys and no root requests in-app; imported identity files continue to work as fallback), add chip search in Settings and the Setup Wizard across all 26 locales, and reload the wireless CarPlay listener live without restarting the app (#1535, refs #1513), thanks to @o-jcardenass
 - Native AA (Android 4.2 Hotspot): skip taking the Wi-Fi lock while the device hosts its own hotspot on Android 4.2 so the hotspot is not torn down ~0.1 s after a phone connects (#1558), thanks to @o-jcardenass

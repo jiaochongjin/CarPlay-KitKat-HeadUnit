@@ -3,6 +3,8 @@ package com.andrerinas.openheadunit.connection.carplaynative
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -253,12 +255,41 @@ class CarPlayNativeActivity : CarPlayScreenActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if ((event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP) &&
-            dispatchCarPlayKey(event.keyCode, event.action == KeyEvent.ACTION_DOWN)
-        ) {
-            return true
+        if (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP) {
+            if (handleLocalVolumeKey(event)) return true
+            if (dispatchCarPlayKey(event.keyCode, event.action == KeyEvent.ACTION_DOWN)) return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    /**
+     * Volume keys are handled on the head unit and consumed: CarPlay has no volume command, and
+     * letting them fall through to the default dispatch chain made the phone pause its music on
+     * real units. Adjust the same stream the media sink plays on ([Settings.mediaAudioStream]).
+     */
+    private fun handleLocalVolumeKey(event: KeyEvent): Boolean {
+        val keyCode = event.keyCode
+        if (keyCode != KeyEvent.KEYCODE_VOLUME_UP && keyCode != KeyEvent.KEYCODE_VOLUME_DOWN &&
+            keyCode != KeyEvent.KEYCODE_VOLUME_MUTE
+        ) return false
+        if (event.action != KeyEvent.ACTION_DOWN) return true
+        val audio = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        val stream = settings.mediaAudioStream
+        when (keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> audio.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+            KeyEvent.KEYCODE_VOLUME_DOWN -> audio.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+            KeyEvent.KEYCODE_VOLUME_MUTE -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                audio.adjustStreamVolume(stream, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
+            } else {
+                @Suppress("DEPRECATION")
+                audio.setStreamMute(stream, audio.getStreamVolume(stream) > 0)
+            }
+        }
+        AppLog.i(
+            "CarPlayNativeActivity: local volume key=$keyCode stream=$stream " +
+                "volume=${audio.getStreamVolume(stream)}/${audio.getStreamMaxVolume(stream)}",
+        )
+        return true
     }
 
     private fun dispatchCarPlayKey(keyCode: Int, isDown: Boolean): Boolean {

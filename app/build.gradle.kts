@@ -97,8 +97,9 @@ android {
         applicationId = "com.carplay.kitkat"
         minSdk = 16
         targetSdk = 36
-        versionCode = 442
-        versionName = "4.4.2"
+        // 4.4.3：修复真机首测反馈（无线 CarPlay 无声 / 音量键暂停音乐 / 界面卡顿）
+        versionCode = 443
+        versionName = "4.4.3"
         setProperty("archivesBaseName", "${applicationId}_${versionName}")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         multiDexEnabled = true

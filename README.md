@@ -2,7 +2,9 @@
 
 > 基于开源项目 [open-headunit](https://github.com/andreknieriem/open-headunit)（4.3.0-beta1，commit `6b15bdc`）魔改的 **Android 4.4.2（API 19）车机用无线 CarPlay 接收端**。
 >
-> **状态：测试版（未在真机实测）。** CarPlay 完全由本 App 纯软件实现，**非 Apple 认证**，与 Apple Inc.、Google LLC 无任何隶属或背书关系。
+> **状态：测试版（真机首测可连上，v1.0.0.0 修复三项反馈后待复测）。** CarPlay 完全由本 App 纯软件实现，**非 Apple 认证**，与 Apple Inc.、Google LLC 无任何隶属或背书关系。
+>
+> **真机首测记录**：v4.4.2-test 已在长安锐程 CC 2020 款（非蓝鲸版）inCall 3.0 车机上成功连上无线 CarPlay 并显示画面；反馈问题为「没有声音 / 音量加减会暂停音乐 / 点击界面很卡」，v1.0.0.0 针对这三项修复，仍为测试版，待实车复测。
 
 ## 这是什么
 
@@ -45,7 +47,10 @@
 ```bash
 # 只构建 github flavor（4.4.2 车机可用；playstore flavor 需要 API 21+，装不上）
 ./gradlew :app:assembleGithubRelease --no-daemon -x lint
-# 产物：app/build/outputs/apk/github/release/com.carplay.kitkat_4.4.2.apk
+# 产物：app/build/outputs/apk/github/release/com.carplay.kitkat_1.0.0.0.apk
+
+# 发布命名规则：软件版本号在前（四段式，从 1.0.0.0 起），Android 版本标识放在末尾，例如
+#   CarPlay车机版-v1.0.0.0-测试版-Android4.4.2.apk
 
 # 可选：单元测试（本机未能在 4GB 内存限制下跑完）
 ./gradlew :app:testGithubDebugUnitTest --no-daemon
@@ -66,9 +71,19 @@ app/src/main/res/xml/usb_device_filter.xml # 同上过滤表
 app/src/main/res/mipmap-*/ic_launcher*.png # 新启动图标
 ```
 
+## 版本与更新记录（本魔改版）
+
+> 命名规则：**软件版本号在前，Android 版本号放后面**（如 `v1.0.0.0-test · 测试版 — CarPlay 车机版（Android 4.4.2）` / `CarPlay车机版-v1.0.0.0-测试版-Android4.4.2.apk`）。软件版本号自本版起从 `1.0.0.0` 开始计数（四段式，versionCode 仍为单调递增整数）。
+
+| 版本 | 状态 | 内容 |
+|---|---|---|
+| v1.0.0.0-test | 测试版（待复测） | 修复真机首测反馈：① **无线无声** —— `/info` 音频格式表不再声明本栈无法解码的 AAC-ELD，改为 LPCM + 102 media AAC-LC（与 DiPlay 一致，`InfoPlist.audioFormats`）；② **界面卡顿** —— 默认帧率上限 60 → 30（`Settings.fpsLimit`、`CarPlayNativeOptions.DEFAULT_FPS`）；③ **音量键暂停音乐** —— CarPlay 画面内显式拦截 VOLUME_UP/DOWN/MUTE，直接调 `Settings.mediaAudioStream` 对应流音量并消耗事件（`CarPlayNativeActivity.handleLocalVolumeKey`） |
+| v4.4.2-test | 测试版（真机首测） | 首个可安装版本：纯软件无线 CarPlay 连上并显示画面；问题：无声音、音量键暂停音乐、界面卡顿 |
+| 上游 4.3.0-beta1 | 上游基线 | 见 [CHANGELOG.md](CHANGELOG.md) |
+
 ## 免责声明与已知限制
 
-- 本版本为**实验性开源衍生程序（测试版）**，全部功能与无线链路（蓝牙 iAP2、2.4GHz Wi-Fi Direct/热点、mDNS、AirPlay、内置身份在真实 iOS 上是否被接受）**未在真机/真车上实测**；
+- 本版本为**实验性开源衍生程序（测试版）**；无线链路已在真车首测连上（见上方版本记录），但音频输出、音量键、流畅度等修复后的表现**尚未复测**，其余功能（有线 CarPlay、盒子、通话、Siri 等）也未完整实测；
 - 内置 MFi 身份来自公开固件提取（与 DiPlay 同源），**不是 Apple MFi 认证身份**，可能随 iOS 更新失效；私钥随包分发可被提取，请勿用于商业分发，**本仓库不提交该身份文件**；
 - 使用 MFi 相关能力可能违反 Apple 条款，风险由使用者自负；请在停车状态下操作，驾驶中不要使用未经验证的功能；
 - Apple、iPhone、Siri、AirPlay、CarPlay 为 Apple Inc. 的商标。

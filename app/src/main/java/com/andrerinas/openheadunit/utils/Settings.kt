@@ -1501,8 +1501,10 @@ class Settings(private val context: Context) {
         get() = prefs.getBoolean("gal-compatibility-mode", false)
         set(value) { prefs.edit().putBoolean("gal-compatibility-mode", value).apply() }
 
+    // 30 by default: 60 fps is what the phone was asked for and overloaded older head units
+    // (Android 4.x, 2.4 GHz Wi-Fi), leaving the UI laggy; anyone on fast hardware can raise it.
     var fpsLimit: Int
-        get() = prefs.getInt("fps-limit", 60)
+        get() = prefs.getInt("fps-limit", 30)
         set(value) { prefs.edit().putInt("fps-limit", value).apply() }
 
     /**
