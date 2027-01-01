@@ -2309,4 +2309,34 @@
     <string name="memory_clean_done_cache_only">Cleared %1$s of cache\nAvailable memory %2$s → %3$s</string>
     <string name="memory_clean_failed">Cleanup failed, see the logs</string>
     <string name="memory_clean_entry_desc">See RAM usage, clear app caches and end background apps</string>
+
+    <!-- Junk clean (CarPlay KitKat) -->
+    <string name="junk_clean_title">Junk clean</string>
+    <string name="junk_clean_close">Back</string>
+    <string name="junk_rescan">Rescan</string>
+    <string name="junk_scanning">Scanning storage…</string>
+    <string name="junk_clean_hint">Scans shared storage only: temp/log files, leftover APKs, empty folders, thumbnail caches and other apps\' external caches. This app\'s own folder is skipped</string>
+    <string name="junk_summary">Found %1$s, %2$d items can be cleaned</string>
+    <string name="junk_empty">No junk files found</string>
+    <string name="junk_scan_failed">Scan failed, see the logs</string>
+    <string name="junk_truncated_note">Many files: only the first 400 items are listed; delete them and scan again</string>
+    <string name="junk_group_title">%1$s (%2$d items · %3$s)</string>
+    <string name="junk_group_temp">Temp / log files</string>
+    <string name="junk_group_apk">Leftover APKs</string>
+    <string name="junk_group_empty_dir">Empty folders</string>
+    <string name="junk_group_thumbnails">Thumbnail caches</string>
+    <string name="junk_group_app_cache">App external caches</string>
+    <string name="junk_group_cap_note">Only the first %1$d items are listed; the other %2$d follow the category checkbox (out of %3$d items)</string>
+    <string name="junk_item_text">%1$s · %2$s</string>
+    <string name="junk_delete_none">Delete selected</string>
+    <string name="junk_delete_selected">Delete selected (%1$d items · %2$s)</string>
+    <string name="junk_confirm_title">Confirm delete</string>
+    <string name="junk_confirm_message">Permanently delete %1$d items (%2$s)? This cannot be undone.</string>
+    <string name="junk_confirm_ok">Delete</string>
+    <string name="junk_confirm_cancel">Cancel</string>
+    <string name="junk_deleting">Deleting…</string>
+    <string name="junk_deleted">Deleted %1$d items, freed %2$s</string>
+    <string name="junk_deleted_partial">Deleted %1$d items, freed %2$s (%3$d items could not be deleted)</string>
+    <string name="junk_delete_failed">Delete failed, see the logs</string>
+    <string name="junk_entry_desc">Scan shared storage for temp files, leftover APKs, empty folders and app caches, then clean them</string>
 </resources>

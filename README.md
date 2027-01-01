@@ -2,7 +2,7 @@
 
 > 基于开源项目 [open-headunit](https://github.com/andreknieriem/open-headunit)（4.3.0-beta1，commit `6b15bdc`）魔改的 **Android 4.4.2（API 19）车机用无线 CarPlay 接收端**。
 >
-> **状态：测试版（真机首测可连上；v1.0.0.0 已修复无声/音量键/卡顿待复测；v1.0.0.6 待实车复测：新增「清理内存」界面与首页/设置入口（实时显示内存占用、一键清缓存并结束后台应用，保护本应用与蓝牙/电话/SystemUI）；v1.0.0.5 首页显示无线 CarPlay 连接进度与失败原因；车机名称默认 长安 锐程CC；1.0.0.2 修复二次连接失败、内置身份自检自愈、无线延迟表补全、默认车机热点 ca/123456789）。** CarPlay 完全由本 App 纯软件实现，**非 Apple 认证**，与 Apple Inc.、Google LLC 无任何隶属或背书关系。
+> **状态：测试版（真机首测可连上；v1.0.0.0 已修复无声/音量键/卡顿待复测；v1.0.0.7 待实车复测：新增「垃圾清理」界面（扫描公共存储临时文件/APK 残留/空文件夹/缩略图缓存/应用外部缓存，勾选确认后删除）与首页/设置入口；v1.0.0.6 新增「清理内存」界面与首页/设置入口（实时显示内存占用、一键清缓存并结束后台应用，保护本应用与蓝牙/电话/SystemUI）；v1.0.0.5 首页显示无线 CarPlay 连接进度与失败原因；车机名称默认 长安 锐程CC；1.0.0.2 修复二次连接失败、内置身份自检自愈、无线延迟表补全、默认车机热点 ca/123456789）。** CarPlay 完全由本 App 纯软件实现，**非 Apple 认证**，与 Apple Inc.、Google LLC 无任何隶属或背书关系。
 >
 > **真机首测记录**：v4.4.2-test 已在长安锐程 CC 2020 款（非蓝鲸版）inCall 3.0 车机上成功连上无线 CarPlay 并显示画面；反馈问题为「没有声音 / 音量加减会暂停音乐 / 点击界面很卡」，v1.0.0.0 针对这三项修复，仍为测试版，待实车复测。
 
@@ -47,10 +47,10 @@
 ```bash
 # 只构建 github flavor（4.4.2 车机可用；playstore flavor 需要 API 21+，装不上）
 ./gradlew :app:assembleGithubRelease --no-daemon -x lint
-# 产物：app/build/outputs/apk/github/release/com.carplay.kitkat_1.0.0.6.apk
+# 产物：app/build/outputs/apk/github/release/com.carplay.kitkat_1.0.0.7.apk
 
 # 发布命名规则：软件版本号在前（四段式，从 1.0.0.0 起），Android 版本标识放在末尾，例如
-#   CarPlay车机版-v1.0.0.6-测试版-Android4.4.2.apk
+#   CarPlay车机版-v1.0.0.7-测试版-Android4.4.2.apk
 
 # 可选：单元测试（本机未能在 4GB 内存限制下跑完）
 ./gradlew :app:testGithubDebugUnitTest --no-daemon
@@ -77,6 +77,7 @@ app/src/main/res/mipmap-*/ic_launcher*.png # 新启动图标
 
 | 版本 | 状态 | 内容 |
 |---|---|---|
+| v1.0.0.7-test | 测试版（待实车复测） | 新增「垃圾清理」界面：后台扫描公共存储并按类别列出临时/日志文件、APK 残留、空文件夹（默认勾选）、缩略图缓存与其他应用外部缓存（默认不勾选），支持单项/整类勾选、二次确认删除、展示释放空间并自动重扫；首页「垃圾清理」磁贴、设置 → 调试入口；结果写入日志 |
 | v1.0.0.6-test | 测试版（待实车复测） | 车机卡顿优化：新增「清理内存」界面（实时内存占用 + 一键清缓存/结束后台应用，保护本应用、蓝牙、电话、SystemUI）；首页侧栏「内存清理」磁贴、设置 → 调试「内存清理」入口；清理结果写入日志 |
 | v1.0.0.5-test | 测试版（待实车复测） | 首页无线 CarPlay 卡片显示连接阶段（启动 → 准备网络 → 等待蓝牙 → MFi 认证 → 发送 Wi-Fi → iPhone 加入 → AirPlay → 投屏）与失败/断开原因 |
 | v1.0.0.0-test | 测试版（待复测） | 修复真机首测反馈：① **无线无声** —— `/info` 音频格式表不再声明本栈无法解码的 AAC-ELD，改为 LPCM + 102 media AAC-LC（与 DiPlay 一致，`InfoPlist.audioFormats`）；② **界面卡顿** —— 默认帧率上限 60 → 30（`Settings.fpsLimit`、`CarPlayNativeOptions.DEFAULT_FPS`）；③ **音量键暂停音乐** —— CarPlay 画面内显式拦截 VOLUME_UP/DOWN/MUTE，直接调 `Settings.mediaAudioStream` 对应流音量并消耗事件（`CarPlayNativeActivity.handleLocalVolumeKey`） |

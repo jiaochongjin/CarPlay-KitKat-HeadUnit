@@ -286,6 +286,11 @@
             android:label="@string/memory_clean_title"
             android:theme="@style/AppTheme" />
 
+        <activity
+            android:name=".main.JunkCleanActivity"
+            android:label="@string/junk_clean_title"
+            android:theme="@style/AppTheme" />
+
         <!--
             taskAffinity/excludeFromRecents: the first-run wizard lives in a task of its own. The
             main screen is singleTask, so any Home intent (picking this app as home from the

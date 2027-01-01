@@ -2167,4 +2167,34 @@
     <string name="memory_clean_done_cache_only">已清理缓存 %1$s\n可用内存 %2$s → %3$s</string>
     <string name="memory_clean_failed">清理失败，详见日志</string>
     <string name="memory_clean_entry_desc">查看内存占用，清理应用缓存并结束后台应用</string>
+
+    <!-- Junk clean (CarPlay KitKat) -->
+    <string name="junk_clean_title">垃圾清理</string>
+    <string name="junk_clean_close">返回</string>
+    <string name="junk_rescan">重新扫描</string>
+    <string name="junk_scanning">正在扫描存储…</string>
+    <string name="junk_clean_hint">仅扫描公共存储中的临时/日志文件、安装包残留、空文件夹、缩略图缓存与其他应用的外部缓存；不扫描本应用目录</string>
+    <string name="junk_summary">共扫描到 %1$s，可清理 %2$d 项</string>
+    <string name="junk_empty">未发现可清理的垃圾文件</string>
+    <string name="junk_scan_failed">扫描失败，详见日志</string>
+    <string name="junk_truncated_note">文件较多，仅列出前 400 项；可删除后再次扫描</string>
+    <string name="junk_group_title">%1$s（%2$d 项 · %3$s）</string>
+    <string name="junk_group_temp">临时/日志文件</string>
+    <string name="junk_group_apk">安装包残留（APK）</string>
+    <string name="junk_group_empty_dir">空文件夹</string>
+    <string name="junk_group_thumbnails">缩略图缓存</string>
+    <string name="junk_group_app_cache">应用外部缓存</string>
+    <string name="junk_group_cap_note">仅列出前 %1$d 项，其余 %2$d 项随类别勾选一并处理（共 %3$d 项）</string>
+    <string name="junk_item_text">%1$s　·　%2$s</string>
+    <string name="junk_delete_none">删除所选</string>
+    <string name="junk_delete_selected">删除所选（%1$d 项 · %2$s）</string>
+    <string name="junk_confirm_title">确认删除</string>
+    <string name="junk_confirm_message">将永久删除 %1$d 项，共 %2$s，删除后不可恢复。</string>
+    <string name="junk_confirm_ok">删除</string>
+    <string name="junk_confirm_cancel">取消</string>
+    <string name="junk_deleting">正在删除…</string>
+    <string name="junk_deleted">已删除 %1$d 项，释放 %2$s</string>
+    <string name="junk_deleted_partial">已删除 %1$d 项，释放 %2$s（%3$d 项未能删除）</string>
+    <string name="junk_delete_failed">删除失败，详见日志</string>
+    <string name="junk_entry_desc">扫描公共存储中的临时文件、APK 残留、空文件夹与应用缓存并清理</string>
 </resources>

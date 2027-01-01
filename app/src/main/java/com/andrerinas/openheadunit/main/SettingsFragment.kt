@@ -3316,6 +3316,17 @@ class SettingsFragment : Fragment() {
         ))
 
         items.add(SettingItem.SettingEntry(
+            stableId = "junkClean",
+            nameResId = R.string.junk_clean_title,
+            value = "",
+            descriptionResId = R.string.junk_entry_desc,
+            searchKeywords = "junk clean cache apk empty folders storage 垃圾清理",
+            onClick = {
+                startActivity(Intent(requireContext(), JunkCleanActivity::class.java))
+            }
+        ))
+
+        items.add(SettingItem.SettingEntry(
             stableId = "memoryClean",
             nameResId = R.string.memory_clean_title,
             value = "",

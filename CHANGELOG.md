@@ -1,5 +1,12 @@
 # Changelog
 
+### 1.0.0.7-test · 测试版 — CarPlay 车机版（Android 4.4.2）
+- 新增「垃圾清理」界面（`JunkCleanActivity`）：打开即扫描公共存储（/sdcard），按类别列出可清理的垃圾文件与大小，支持勾选单项或整类、`重新扫描`、删除前二次确认，删除后显示实际删除项数与释放空间并自动重扫，结果写入应用日志（关键字 `JunkClean`）
+- 扫描类别：临时/日志文件（.tmp / .temp / .log / .bak / .dmp / .crash / .chk / .cache）、安装包残留（.apk）、空文件夹（以上三类默认勾选）；缩略图缓存（`.thumbnails` 等目录）、其他应用的外部缓存（`Android/data/<其他应用>/cache`，默认不勾选）
+- 扫描边界：不进入本应用自己的目录（`Android/data/com.carplay.kitkat`）、`Android/obb`、`.android_secure`、`lost.dir`，不跟随符号链接；单项最多列出 400 条（每类 120 行，类别勾选覆盖其余项）
+- 首页侧栏新增「垃圾清理」磁贴（位于「内存清理」与「日志」之间），设置 → 调试新增「垃圾清理」入口；新增 `utils/JunkCleaner.kt`（`JunkCategory` / `JunkItem` / `JunkGroup` / `JunkScanResult` / `JunkDeleteResult` / `JunkRules`）与单测 `JunkRulesTest`
+- 版本号 `1.0.0.7`（versionCode 450），可直接覆盖 1.0.0.6（449）
+
 ### 1.0.0.6-test · 测试版 — CarPlay 车机版（Android 4.4.2）
 - 新增「清理内存」界面（`MemoryCleanActivity`）：实时显示系统总内存 / 已用 / 可用与使用率进度条（每 2 秒刷新），提供「一键清理内存」——清理本应用缓存目录（cacheDir / externalCacheDir / codeCacheDir，不碰离线 MFi 身份、配对信息、配置与日志）、按需结束后台应用进程（`KILL_BACKGROUND_PROCESSES`，`MemoryCleanPolicy` 保护本应用自身、蓝牙、电话、SystemUI 与 persistent 进程，避免影响 CarPlay 连接），并显示释放的缓存、结束后台应用数量与清理前后可用内存
 - 首页侧栏新增「内存清理」磁贴（位于「自主模式」与「日志」之间），设置 → 调试新增「内存清理」入口；清理结果同时写入应用日志（`AppLog`）

@@ -91,6 +91,17 @@
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/junk_button"
+                    style="@style/HomeTile">
+                    <ImageView
+                        style="@style/HomeTileIcon"
+                        app:srcCompat="@drawable/ic_sym_extension" />
+                    <com.andrerinas.openheadunit.view.WordFitTextView
+                        style="@style/HomeTileLabel.Wrap"
+                        android:text="@string/junk_clean_title" />
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/log_button"
                     style="@style/HomeTile">
                     <ImageView

@@ -697,8 +697,8 @@ diff -ruN a/app/build.gradle.kts carplay-442/app/build.gradle.kts
 +        // 1.0.0.1：默认无线链路改为车机热点（NAMED_NETWORK），默认热点名称 ca / 密码 123456789。
 +        // 1.0.0.2：修复二次连接失败（内置离线身份自检/自愈、无线音频延迟表补全、重装后蓝牙 MAC 保持稳定）。
 +        // 1.0.0.3：车机在 iPhone CarPlay 中显示的名称不再写死 Open Headunit，跟随「显示名称」设置，默认应用名 CarPlay 车机版。
-+        versionCode = 449
-+        versionName = "1.0.0.6"
++        versionCode = 450
++        versionName = "1.0.0.7"
          setProperty("archivesBaseName", "${applicationId}_${versionName}")
          testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
          multiDexEnabled = true
@@ -713,7 +713,7 @@ diff -ruN a/app/src/main/AndroidManifest.xml carplay-442/app/src/main/AndroidMan
      <!-- Lights the screen while a Native AA phone joins (JoinScreenWake): newer Android only lets
           ACQUIRE_CAUSES_WAKEUP turn it on for an app that holds this. -->
      <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
-@@ -275,6 +276,16 @@
+@@ -275,6 +276,21 @@
              android:windowSoftInputMode="stateHidden|adjustResize"
              android:theme="@style/AppTheme" />
  
@@ -725,6 +725,11 @@ diff -ruN a/app/src/main/AndroidManifest.xml carplay-442/app/src/main/AndroidMan
 +        <activity
 +            android:name=".main.MemoryCleanActivity"
 +            android:label="@string/memory_clean_title"
++            android:theme="@style/AppTheme" />
++
++        <activity
++            android:name=".main.JunkCleanActivity"
++            android:label="@string/junk_clean_title"
 +            android:theme="@style/AppTheme" />
 +
          <!--
@@ -1487,25 +1492,27 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/main/HomeFragment.kt c
  import com.andrerinas.openheadunit.connection.wifi.direct.WifiBandCapability
  import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.DriverCandidatePolicy
  import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.WakeBackoffs
-@@ -124,6 +125,8 @@
+@@ -124,6 +125,9 @@
      private lateinit var selfModeTile: View
      private lateinit var usbTile: View
      private lateinit var settingsTile: View
 +    private var logTile: View? = null
 +    private var cleanTile: View? = null
++    private var junkTile: View? = null
      private lateinit var wifiTile: View
      private lateinit var exitButton: View
      private lateinit var appsButton: View
-@@ -230,6 +233,8 @@
+@@ -230,6 +234,9 @@
          selfModeTile = container.findViewById(R.id.self_mode_button)
          usbTile = container.findViewById(R.id.usb_button)
          settingsTile = container.findViewById(R.id.settings_button)
 +        logTile = container.findViewById(R.id.log_button)
 +        cleanTile = container.findViewById(R.id.clean_button)
++        junkTile = container.findViewById(R.id.junk_button)
          wifiTile = container.findViewById(R.id.wifi_button)
          exitButton = container.findViewById(R.id.exit_button)
          appsButton = container.findViewById(R.id.apps_button)
-@@ -319,6 +324,13 @@
+@@ -319,6 +326,13 @@
              }
          }
  
@@ -1519,7 +1526,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/main/HomeFragment.kt c
          mainViewModel.usbDevices.observe(viewLifecycleOwner) { renderHome() }
          mainViewModel.homePressed.observe(viewLifecycleOwner) { showFirstPage(animate = isResumed) }
  
-@@ -562,7 +574,8 @@
+@@ -562,7 +576,8 @@
          HomeUiHelper.applyBar(ctx, root, appSettings, barConnections, palette, decision.tiles)
          HomeUiHelper.applyPrimaryCard(
              ctx, root, appSettings, decision, usbPhone?.let { phoneName(it) }, reconnectSecondsLeft, palette,
@@ -1529,7 +1536,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/main/HomeFragment.kt c
          )
          HomeUiHelper.fitDriverBar(root, appSettings.homeButtonScalePercent)
          val waiting = homeWifiStatus?.isWaitingForHotspot == true
-@@ -1896,6 +1909,12 @@
+@@ -1896,6 +1911,15 @@
          settingsTile.setOnClickListener {
              startActivity(Intent(requireContext(), SettingsActivity::class.java))
          }
@@ -1539,9 +1546,283 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/main/HomeFragment.kt c
 +        cleanTile?.setOnClickListener {
 +            startActivity(Intent(requireContext(), MemoryCleanActivity::class.java))
 +        }
++        junkTile?.setOnClickListener {
++            startActivity(Intent(requireContext(), JunkCleanActivity::class.java))
++        }
          primaryAction?.setOnClickListener { onPrimaryActionClicked() }
          primaryCancel?.setOnClickListener { onPrimaryCancelClicked() }
          favoriteSlots.forEachIndexed { slot, slotView ->
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/main/JunkCleanActivity.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/JunkCleanActivity.kt
+--- /dev/null
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/JunkCleanActivity.kt
+@@ -0,0 +1,267 @@
++package com.andrerinas.openheadunit.main
++
++import android.app.AlertDialog
++import android.graphics.Color
++import android.os.Bundle
++import android.os.Handler
++import android.os.Looper
++import android.os.Environment
++import android.view.ViewGroup
++import android.widget.Button
++import android.widget.CheckBox
++import android.widget.LinearLayout
++import android.widget.TextView
++import com.andrerinas.openheadunit.R
++import com.andrerinas.openheadunit.app.BaseActivity
++import com.andrerinas.openheadunit.utils.AppLog
++import com.andrerinas.openheadunit.utils.JunkCategory
++import com.andrerinas.openheadunit.utils.JunkCleaner
++import com.andrerinas.openheadunit.utils.JunkDeleteResult
++import com.andrerinas.openheadunit.utils.JunkGroup
++import com.andrerinas.openheadunit.utils.JunkItem
++import com.andrerinas.openheadunit.utils.JunkScanResult
++
++/**
++ * 车机版魔改：垃圾清理界面。
++ *
++ * 打开即扫描公共存储（/sdcard），按类别列出可清理的垃圾文件：临时/日志文件、安装包残留（APK）、
++ * 空文件夹默认勾选；缩略图缓存、其他应用的外部缓存目录默认不勾选，可手动勾选。删除前二次确认，
++ * 删除后显示实际删除项数与释放空间并重新扫描；扫描与删除都在后台线程执行。
++ */
++class JunkCleanActivity : BaseActivity() {
++
++    private lateinit var summaryView: TextView
++    private lateinit var rescanButton: Button
++    private lateinit var listContainer: LinearLayout
++    private lateinit var statusView: TextView
++    private lateinit var deleteButton: Button
++    private val handler = Handler(Looper.getMainLooper())
++
++    private var result: JunkScanResult? = null
++    private var busy = false
++    private val groupViews = ArrayList<GroupViews>()
++    private var syncing = false
++
++    private class GroupViews(val group: JunkGroup, val header: CheckBox) {
++        val rows = ArrayList<Pair<JunkItem, CheckBox>>()
++    }
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++        setContentView(R.layout.activity_junk_clean)
++        summaryView = findViewById(R.id.junk_summary)
++        rescanButton = findViewById(R.id.junk_rescan)
++        listContainer = findViewById(R.id.junk_list)
++        statusView = findViewById(R.id.junk_status)
++        deleteButton = findViewById(R.id.junk_delete_btn)
++        findViewById<Button>(R.id.junk_close).setOnClickListener { finish() }
++        rescanButton.setOnClickListener { startScan() }
++        deleteButton.setOnClickListener { confirmDelete() }
++        startScan()
++    }
++
++    override fun onDestroy() {
++        super.onDestroy()
++        handler.removeCallbacksAndMessages(null)
++    }
++
++    private fun startScan() {
++        if (busy) return
++        busy = true
++        rescanButton.isEnabled = false
++        deleteButton.isEnabled = false
++        summaryView.text = getString(R.string.junk_scanning)
++        listContainer.removeAllViews()
++        groupViews.clear()
++        val app = applicationContext
++        Thread({
++            val scanned = try {
++                JunkCleaner.scan(app)
++            } catch (e: Exception) {
++                AppLog.w("JunkClean: scan failed (${e.javaClass.simpleName}: ${e.message})")
++                null
++            }
++            handler.post {
++                if (isFinishing || isDestroyed) return@post
++                busy = false
++                rescanButton.isEnabled = true
++                if (scanned == null) {
++                    summaryView.text = getString(R.string.junk_scan_failed)
++                } else {
++                    result = scanned
++                    renderGroups(scanned)
++                }
++            }
++        }, "junk-scan").start()
++    }
++
++    private fun renderGroups(scanned: JunkScanResult) {
++        listContainer.removeAllViews()
++        groupViews.clear()
++        val items = scanned.items
++        if (items.isEmpty()) {
++            summaryView.text = getString(R.string.junk_empty)
++            updateSelectionSummary()
++            return
++        }
++        summaryView.text = getString(
++            R.string.junk_summary,
++            JunkCleaner.formatBytes(this, scanned.totalBytes),
++            items.size,
++        )
++        for (group in scanned.groups) {
++            addGroup(group)
++        }
++        if (scanned.truncated) {
++            val note = TextView(this)
++            note.text = getString(R.string.junk_truncated_note)
++            note.setTextColor(0xFF9AA5B1.toInt())
++            note.textSize = 12f
++            note.setPadding(0, 4, 0, 4)
++            listContainer.addView(note)
++        }
++        updateSelectionSummary()
++    }
++
++    private fun addGroup(group: JunkGroup) {
++        val header = CheckBox(this)
++        header.text = getString(
++            R.string.junk_group_title,
++            getString(categoryTitle(group.category)),
++            group.items.size,
++            JunkCleaner.formatBytes(this, group.totalBytes),
++        )
++        header.setTextColor(Color.WHITE)
++        header.textSize = 14f
++        header.isChecked = group.items.all { it.selected }
++        listContainer.addView(header)
++        val views = GroupViews(group, header)
++        groupViews.add(views)
++
++        header.setOnCheckedChangeListener { _, checked ->
++            if (syncing) return@setOnCheckedChangeListener
++            syncing = true
++            group.items.forEach { it.selected = checked }
++            views.rows.forEach { (_, box) -> box.isChecked = checked }
++            syncing = false
++            updateSelectionSummary()
++        }
++
++        val shown = group.items.take(MAX_ROWS_PER_GROUP)
++        for (item in shown) {
++            val box = CheckBox(this)
++            box.text = getString(R.string.junk_item_text, displayPath(item.path), JunkCleaner.formatBytes(this, item.sizeBytes))
++            box.setTextColor(0xFFD8DEE9.toInt())
++            box.textSize = 12f
++            box.isChecked = item.selected
++            box.layoutParams = LinearLayout.LayoutParams(
++                ViewGroup.LayoutParams.MATCH_PARENT,
++                ViewGroup.LayoutParams.WRAP_CONTENT,
++            )
++            box.setPadding(24, 0, 0, 0)
++            box.setOnCheckedChangeListener { _, checked ->
++                if (syncing) return@setOnCheckedChangeListener
++                item.selected = checked
++                syncing = true
++                header.isChecked = group.items.all { it.selected }
++                syncing = false
++                updateSelectionSummary()
++            }
++            listContainer.addView(box)
++            views.rows.add(item to box)
++        }
++        if (group.items.size > shown.size) {
++            val note = TextView(this)
++            note.text = getString(R.string.junk_group_cap_note, shown.size, group.items.size - shown.size, group.items.size)
++            note.setTextColor(0xFF9AA5B1.toInt())
++            note.textSize = 11f
++            note.setPadding(24, 0, 0, 6)
++            listContainer.addView(note)
++        }
++    }
++
++    private fun categoryTitle(category: JunkCategory): Int = when (category) {
++        JunkCategory.TEMP -> R.string.junk_group_temp
++        JunkCategory.APK -> R.string.junk_group_apk
++        JunkCategory.EMPTY_DIR -> R.string.junk_group_empty_dir
++        JunkCategory.THUMBNAILS -> R.string.junk_group_thumbnails
++        JunkCategory.APP_CACHE -> R.string.junk_group_app_cache
++    }
++
++    private fun updateSelectionSummary() {
++        val selected = result?.items?.filter { it.selected } ?: emptyList()
++        if (selected.isEmpty()) {
++            deleteButton.text = getString(R.string.junk_delete_none)
++            deleteButton.isEnabled = false
++        } else {
++            deleteButton.text = getString(
++                R.string.junk_delete_selected,
++                selected.size,
++                JunkCleaner.formatBytes(this, selected.sumOf { it.sizeBytes }),
++            )
++            deleteButton.isEnabled = !busy
++        }
++    }
++
++    private fun confirmDelete() {
++        if (busy) return
++        val selected = result?.items?.filter { it.selected } ?: return
++        if (selected.isEmpty()) return
++        val size = JunkCleaner.formatBytes(this, selected.sumOf { it.sizeBytes })
++        AlertDialog.Builder(this)
++            .setTitle(R.string.junk_confirm_title)
++            .setMessage(getString(R.string.junk_confirm_message, selected.size, size))
++            .setPositiveButton(R.string.junk_confirm_ok) { _, _ -> doDelete(selected) }
++            .setNegativeButton(R.string.junk_confirm_cancel, null)
++            .show()
++    }
++
++    private fun doDelete(selected: List<JunkItem>) {
++        busy = true
++        rescanButton.isEnabled = false
++        deleteButton.isEnabled = false
++        statusView.text = getString(R.string.junk_deleting)
++        Thread({
++            val deleted = try {
++                JunkCleaner.delete(selected)
++            } catch (e: Exception) {
++                AppLog.w("JunkClean: delete failed (${e.javaClass.simpleName}: ${e.message})")
++                null
++            }
++            handler.post {
++                if (isFinishing || isDestroyed) return@post
++                busy = false
++                if (deleted == null) {
++                    statusView.text = getString(R.string.junk_delete_failed)
++                } else {
++                    onDeleted(deleted)
++                }
++                startScan()
++            }
++        }, "junk-delete").start()
++    }
++
++    private fun onDeleted(deleted: JunkDeleteResult) {
++        val freed = JunkCleaner.formatBytes(this, deleted.freedBytes)
++        val text = when {
++            deleted.failedPaths.isEmpty() -> getString(R.string.junk_deleted, deleted.deletedCount, freed)
++            else -> getString(R.string.junk_deleted_partial, deleted.deletedCount, freed, deleted.failedPaths.size)
++        }
++        statusView.text = text
++        AppLog.i(
++            "JunkClean: deleted=${deleted.deletedCount} freed=$freed " +
++                "failed=${deleted.failedPaths.size}${if (deleted.failedPaths.isNotEmpty()) " (" + deleted.failedPaths.take(5).joinToString(",") + ")" else ""}"
++        )
++    }
++
++    /** Shows paths relative to the storage root to keep rows readable. */
++    private fun displayPath(path: String): String {
++        val root = runCatching { Environment.getExternalStorageDirectory()?.absolutePath }.getOrNull() ?: return path
++        val prefix = root.trimEnd('/') + "/"
++        return if (path.startsWith(prefix)) path.substring(prefix.length) else path
++    }
++
++    companion object {
++        private const val MAX_ROWS_PER_GROUP = 120
++    }
++}
 diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/main/LogViewActivity.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/LogViewActivity.kt
 --- /dev/null
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/LogViewActivity.kt
@@ -1804,10 +2085,21 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/main/MemoryCleanActivi
 diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt
-@@ -3316,6 +3316,28 @@
+@@ -3316,6 +3316,39 @@
          ))
  
          items.add(SettingItem.SettingEntry(
++            stableId = "junkClean",
++            nameResId = R.string.junk_clean_title,
++            value = "",
++            descriptionResId = R.string.junk_entry_desc,
++            searchKeywords = "junk clean cache apk empty folders storage 垃圾清理",
++            onClick = {
++                startActivity(Intent(requireContext(), JunkCleanActivity::class.java))
++            }
++        ))
++
++        items.add(SettingItem.SettingEntry(
 +            stableId = "memoryClean",
 +            nameResId = R.string.memory_clean_title,
 +            value = "",
@@ -1892,7 +2184,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/utils/HomeUiHelper.kt 
  
      private val scaledTiles = listOf(
 -        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.settings_button, R.id.exit_button,
-+        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.clean_button, R.id.log_button, R.id.settings_button, R.id.exit_button,
++        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.clean_button, R.id.junk_button, R.id.log_button, R.id.settings_button, R.id.exit_button,
          R.id.sidebar_apps_button,
          // The scroll view keeps the tiles' width, so it scales with them.
          R.id.home_bar_scroll
@@ -1901,7 +2193,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/utils/HomeUiHelper.kt 
       */
      private val fittedTiles = listOf(
 -        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.settings_button, R.id.exit_button,
-+        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.clean_button, R.id.log_button, R.id.settings_button, R.id.exit_button,
++        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.clean_button, R.id.junk_button, R.id.log_button, R.id.settings_button, R.id.exit_button,
          R.id.sidebar_apps_button,
          R.id.home_bar_scroll
      )
@@ -1967,6 +2259,249 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/utils/HomeUiHelper.kt 
          } else {
              stopProgressShine(rootView)
          }
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/utils/JunkCleaner.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/JunkCleaner.kt
+--- /dev/null
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/JunkCleaner.kt
+@@ -0,0 +1,239 @@
++package com.andrerinas.openheadunit.utils
++
++import android.content.Context
++import android.os.Environment
++import java.io.File
++import java.util.ArrayDeque
++import java.util.Locale
++
++/** What kind of junk a scanned entry belongs to. [defaultSelected] decides the initial checkbox. */
++enum class JunkCategory(val id: String, val defaultSelected: Boolean) {
++    TEMP("temp", true),
++    APK("apk", true),
++    EMPTY_DIR("empty_dir", true),
++    THUMBNAILS("thumbnails", false),
++    APP_CACHE("app_cache", false),
++}
++
++/** One scanned file or directory. [selected] is flipped by the UI checkboxes. */
++data class JunkItem(
++    val path: String,
++    val sizeBytes: Long,
++    val category: JunkCategory,
++    val isDirectory: Boolean,
++    var selected: Boolean = category.defaultSelected,
++)
++
++data class JunkGroup(val category: JunkCategory, val items: List<JunkItem>) {
++    val totalBytes: Long get() = items.sumOf { it.sizeBytes }
++}
++
++data class JunkScanResult(val groups: List<JunkGroup>, val truncated: Boolean) {
++    val items: List<JunkItem> get() = groups.flatMap { it.items }
++    val totalBytes: Long get() = items.sumOf { it.sizeBytes }
++}
++
++data class JunkDeleteResult(val deletedCount: Int, val freedBytes: Long, val failedPaths: List<String>)
++
++/** Pure name/file rules, kept free of Android types so they can be unit tested on the JVM. */
++object JunkRules {
++
++    private val TEMP_EXTENSIONS = listOf(
++        ".tmp", ".temp", ".log", ".bak", ".dmp", ".crash", ".chk", ".cache",
++    )
++
++    /** Category for a regular file name, or null when the file is not junk. */
++    fun categoryForFile(name: String): JunkCategory? {
++        val lower = name.lowercase(Locale.US)
++        if (lower.endsWith(".apk")) return JunkCategory.APK
++        if (TEMP_EXTENSIONS.any { lower.endsWith(it) }) return JunkCategory.TEMP
++        return null
++    }
++
++    /** Thumbnail caches (e.g. `.thumbnails` written by gallery/file managers). */
++    fun isThumbnailDir(name: String): Boolean {
++        val lower = name.lowercase(Locale.US)
++        return lower == ".thumbnails" || lower == "thumbnails_cache" || lower == ".thumbnail_cache"
++    }
++
++    /** Directories that are never scanned for ordinary junk. */
++    fun isSkippedDirPath(relativePath: String): Boolean {
++        val lower = relativePath.lowercase(Locale.US)
++        return lower == "android/obb" || lower.startsWith("android/obb/") ||
++            lower == ".android_secure" || lower == "lost.dir"
++    }
++}
++
++/**
++ * 车机版魔改：垃圾文件扫描与清理（无需 root）。
++ *
++ * 只扫描公共存储（/sdcard）上当前应用有权限看到的内容：临时/日志文件、APK 残留、空文件夹、
++ * 缩略图缓存，以及 `Android/data/<其他应用>/cache` 外部缓存目录。不扫描本应用自己的目录，
++ * 也不进入 `Android/obb`、`Android/data` 的其余内容；不会跟随符号链接。
++ */
++object JunkCleaner {
++
++    private const val MAX_DEPTH = 12
++    private const val MAX_ENTRIES_VISITED = 30000
++    private const val MAX_ITEMS = 400
++    private const val MAX_ITEMS_PER_CATEGORY = 150
++
++    fun scan(context: Context): JunkScanResult {
++        val root = runCatching { Environment.getExternalStorageDirectory() }.getOrNull()
++            ?: return JunkScanResult(emptyList(), false)
++        if (!root.exists() || !root.canRead()) return JunkScanResult(emptyList(), false)
++        val ownPkg = context.packageName
++
++        val buckets = LinkedHashMap<JunkCategory, MutableList<JunkItem>>()
++        fun add(item: JunkItem): Boolean {
++            val list = buckets.getOrPut(item.category) { ArrayList() }
++            if (list.size >= MAX_ITEMS_PER_CATEGORY) return false
++            list.add(item)
++            return true
++        }
++
++        var truncated = false
++        var visited = 0
++        var total = 0
++
++        // Depth-first walk with explicit stack: (directory, depth).
++        val stack = ArrayDeque<Pair<File, Int>>()
++        stack.addLast(root to 0)
++        while (stack.isNotEmpty()) {
++            val (dir, depth) = stack.removeLast()
++            if (depth > MAX_DEPTH) {
++                truncated = true
++                continue
++            }
++            val children = try {
++                dir.listFiles()
++            } catch (e: Exception) {
++                null
++            } ?: continue
++            for (child in children) {
++                if (++visited > MAX_ENTRIES_VISITED) {
++                    truncated = true
++                    break
++                }
++                val name = child.name ?: continue
++                if (isSymlink(child)) continue
++                if (child.isDirectory) {
++                    val rel = relativeTo(root, child)
++                    // Android/data holds other apps' data: only collect their external cache dirs.
++                    if (rel == "Android/data") {
++                        collectAppCaches(child, ownPkg) { item ->
++                            if (total >= MAX_ITEMS || !add(item)) truncated = true else total++
++                        }
++                        continue
++                    }
++                    // Never walk into obb, secure storage or lost+found.
++                    if (JunkRules.isSkippedDirPath(rel)) continue
++                    if (JunkRules.isThumbnailDir(name)) {
++                        val size = dirSize(child)
++                        if (size > 0L) {
++                            if (total >= MAX_ITEMS || !add(JunkItem(child.absolutePath, size, JunkCategory.THUMBNAILS, true, false))) truncated = true else total++
++                        }
++                        continue
++                    }
++                    if (child.listFiles().isNullOrEmpty()) {
++                        // Empty directory: never the storage root, never hidden/system dirs.
++                        if (!name.startsWith(".")) {
++                            if (total >= MAX_ITEMS || !add(JunkItem(child.absolutePath, 0L, JunkCategory.EMPTY_DIR, true, true))) truncated = true else total++
++                        }
++                        continue
++                    }
++                    stack.addLast(child to depth + 1)
++                } else if (child.isFile) {
++                    val category = JunkRules.categoryForFile(name) ?: continue
++                    val size = child.length()
++                    if (total >= MAX_ITEMS || !add(JunkItem(child.absolutePath, size, category, false))) truncated = true else total++
++                }
++            }
++            if (visited > MAX_ENTRIES_VISITED) break
++        }
++
++        val groups = JunkCategory.values().mapNotNull { category ->
++            buckets[category]?.takeIf { it.isNotEmpty() }?.let { JunkGroup(category, it) }
++        }
++        return JunkScanResult(groups, truncated)
++    }
++
++    /** Deletes the given items; returns how many were removed and how many bytes they occupied. */
++    fun delete(items: List<JunkItem>): JunkDeleteResult {
++        var count = 0
++        var freed = 0L
++        val failed = ArrayList<String>()
++        for (item in items) {
++            val file = File(item.path)
++            if (!file.exists()) continue
++            // Re-measure right before deleting, the scan result may be stale.
++            val size = if (file.isDirectory) dirSize(file) else file.length()
++            val ok = try {
++                if (file.isDirectory) file.deleteRecursively() else file.delete()
++            } catch (e: Exception) {
++                false
++            }
++            if (ok && !file.exists()) {
++                count++
++                freed += size
++            } else {
++                failed.add(item.path)
++            }
++        }
++        return JunkDeleteResult(count, freed, failed)
++    }
++
++    private fun collectAppCaches(
++        androidDataDir: File,
++        ownPkg: String,
++        onItem: (JunkItem) -> Unit,
++    ) {
++        val apps = try {
++            androidDataDir.listFiles()
++        } catch (e: Exception) {
++            null
++        } ?: return
++        for (appDir in apps) {
++            if (!appDir.isDirectory || isSymlink(appDir)) continue
++            val pkg = appDir.name ?: continue
++            if (pkg == ownPkg) continue
++            val cache = File(appDir, "cache")
++            if (!cache.isDirectory || isSymlink(cache)) continue
++            val size = dirSize(cache)
++            if (size <= 0L) continue
++            onItem(JunkItem(cache.absolutePath, size, JunkCategory.APP_CACHE, true, JunkCategory.APP_CACHE.defaultSelected))
++        }
++    }
++
++    /** Short human-readable size, e.g. 12.4 MB. */
++    fun formatBytes(context: Context, bytes: Long): String =
++        android.text.format.Formatter.formatShortFileSize(context, bytes.coerceAtLeast(0L))
++
++    private fun relativeTo(root: File, file: File): String {
++        val rootPath = root.absolutePath.trimEnd('/')
++        val path = file.absolutePath
++        return if (path.startsWith(rootPath)) path.substring(rootPath.length).trimStart('/') else path
++    }
++
++    private fun isSymlink(file: File): Boolean = runCatching {
++        val canonical = file.canonicalPath
++        val absolute = file.absolutePath
++        canonical != absolute
++    }.getOrDefault(true)
++
++    private fun dirSize(file: File): Long {
++        if (!file.exists()) return 0L
++        if (file.isFile) return file.length()
++        val children = try {
++            file.listFiles()
++        } catch (e: Exception) {
++            null
++        } ?: return 0L
++        var sum = 0L
++        for (child in children) {
++            if (isSymlink(child)) continue
++            sum += if (child.isDirectory) dirSize(child) else child.length()
++        }
++        return sum
++    }
++}
 diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/utils/MemoryCleaner.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/MemoryCleaner.kt
 --- /dev/null
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/MemoryCleaner.kt
@@ -2328,6 +2863,116 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt carp
          }
  
          fun syncAutoStartOnUsbToDeviceStorage(context: Context, enabled: Boolean) {
+diff -ruN a/app/src/main/res/layout/activity_junk_clean.xml carplay-442/app/src/main/res/layout/activity_junk_clean.xml
+--- /dev/null
++++ carplay-442/app/src/main/res/layout/activity_junk_clean.xml
+@@ -0,0 +1,106 @@
++<?xml version="1.0" encoding="utf-8"?>
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="match_parent"
++    android:orientation="vertical"
++    android:fitsSystemWindows="true"
++    android:background="#101418"
++    android:padding="12dp">
++
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:orientation="horizontal"
++        android:gravity="center_vertical">
++
++        <TextView
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:text="@string/junk_clean_title"
++            android:textColor="#FFFFFF"
++            android:textSize="20sp"
++            android:textStyle="bold" />
++
++        <Button
++            android:id="@+id/junk_close"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:minWidth="0dp"
++            android:paddingLeft="12dp"
++            android:paddingRight="12dp"
++            android:text="@string/junk_clean_close"
++            android:textSize="13sp" />
++    </LinearLayout>
++
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="8dp"
++        android:gravity="center_vertical"
++        android:orientation="horizontal">
++
++        <TextView
++            android:id="@+id/junk_summary"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:text="@string/junk_scanning"
++            android:textColor="#FFFFFF"
++            android:textSize="15sp"
++            android:textStyle="bold" />
++
++        <Button
++            android:id="@+id/junk_rescan"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:minWidth="0dp"
++            android:paddingLeft="12dp"
++            android:paddingRight="12dp"
++            android:text="@string/junk_rescan"
++            android:textSize="13sp" />
++    </LinearLayout>
++
++    <TextView
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="4dp"
++        android:text="@string/junk_clean_hint"
++        android:textColor="#9AA5B1"
++        android:textSize="12sp" />
++
++    <ScrollView
++        android:layout_width="match_parent"
++        android:layout_height="0dp"
++        android:layout_marginTop="8dp"
++        android:layout_weight="1"
++        android:background="#1B222B"
++        android:padding="8dp">
++
++        <LinearLayout
++            android:id="@+id/junk_list"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:orientation="vertical" />
++    </ScrollView>
++
++    <TextView
++        android:id="@+id/junk_status"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="6dp"
++        android:textColor="#D8DEE9"
++        android:textSize="13sp" />
++
++    <Button
++        android:id="@+id/junk_delete_btn"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="6dp"
++        android:enabled="false"
++        android:paddingTop="10dp"
++        android:paddingBottom="10dp"
++        android:text="@string/junk_delete_none"
++        android:textSize="16sp"
++        android:textStyle="bold" />
++</LinearLayout>
 diff -ruN a/app/src/main/res/layout/activity_log_view.xml carplay-442/app/src/main/res/layout/activity_log_view.xml
 --- /dev/null
 +++ carplay-442/app/src/main/res/layout/activity_log_view.xml
@@ -2542,7 +3187,7 @@ diff -ruN a/app/src/main/res/layout/activity_memory_clean.xml carplay-442/app/sr
 diff -ruN a/app/src/main/res/layout/fragment_home.xml carplay-442/app/src/main/res/layout/fragment_home.xml
 --- a/app/src/main/res/layout/fragment_home.xml
 +++ carplay-442/app/src/main/res/layout/fragment_home.xml
-@@ -80,6 +80,28 @@
+@@ -80,6 +80,39 @@
                  </LinearLayout>
  
                  <LinearLayout
@@ -2554,6 +3199,17 @@ diff -ruN a/app/src/main/res/layout/fragment_home.xml carplay-442/app/src/main/r
 +                    <com.andrerinas.openheadunit.view.WordFitTextView
 +                        style="@style/HomeTileLabel.Wrap"
 +                        android:text="@string/memory_clean_title" />
++                </LinearLayout>
++
++                <LinearLayout
++                    android:id="@+id/junk_button"
++                    style="@style/HomeTile">
++                    <ImageView
++                        style="@style/HomeTileIcon"
++                        app:srcCompat="@drawable/ic_sym_extension" />
++                    <com.andrerinas.openheadunit.view.WordFitTextView
++                        style="@style/HomeTileLabel.Wrap"
++                        android:text="@string/junk_clean_title" />
 +                </LinearLayout>
 +
 +                <LinearLayout
@@ -2635,7 +3291,7 @@ diff -ruN a/app/src/main/res/values-zh-rCN/strings.xml carplay-442/app/src/main/
      <string name="home_action_back_to_carplay">返回 Apple CarPlay</string>
      <string name="home_action_start_carplay_wireless">启动无线 CarPlay</string>
      <string name="home_action_connect_carplay_usb">检查 USB 连接</string>
-@@ -2115,4 +2128,43 @@
+@@ -2115,4 +2128,73 @@
      <string name="mic_device_type_wired">有线耳机</string>
      <string name="mic_device_type_builtin">内置</string>
      <string name="native_aa_wake_stuck_hint">手机无法连接，且此 Android 版本不允许应用自行重启蓝牙。要唤醒手机，请将手机蓝牙关闭后再重新打开，或重启 Open Headunit。</string>
@@ -2678,6 +3334,36 @@ diff -ruN a/app/src/main/res/values-zh-rCN/strings.xml carplay-442/app/src/main/
 +    <string name="memory_clean_done_cache_only">已清理缓存 %1$s\n可用内存 %2$s → %3$s</string>
 +    <string name="memory_clean_failed">清理失败，详见日志</string>
 +    <string name="memory_clean_entry_desc">查看内存占用，清理应用缓存并结束后台应用</string>
++
++    <!-- Junk clean (CarPlay KitKat) -->
++    <string name="junk_clean_title">垃圾清理</string>
++    <string name="junk_clean_close">返回</string>
++    <string name="junk_rescan">重新扫描</string>
++    <string name="junk_scanning">正在扫描存储…</string>
++    <string name="junk_clean_hint">仅扫描公共存储中的临时/日志文件、安装包残留、空文件夹、缩略图缓存与其他应用的外部缓存；不扫描本应用目录</string>
++    <string name="junk_summary">共扫描到 %1$s，可清理 %2$d 项</string>
++    <string name="junk_empty">未发现可清理的垃圾文件</string>
++    <string name="junk_scan_failed">扫描失败，详见日志</string>
++    <string name="junk_truncated_note">文件较多，仅列出前 400 项；可删除后再次扫描</string>
++    <string name="junk_group_title">%1$s（%2$d 项 · %3$s）</string>
++    <string name="junk_group_temp">临时/日志文件</string>
++    <string name="junk_group_apk">安装包残留（APK）</string>
++    <string name="junk_group_empty_dir">空文件夹</string>
++    <string name="junk_group_thumbnails">缩略图缓存</string>
++    <string name="junk_group_app_cache">应用外部缓存</string>
++    <string name="junk_group_cap_note">仅列出前 %1$d 项，其余 %2$d 项随类别勾选一并处理（共 %3$d 项）</string>
++    <string name="junk_item_text">%1$s　·　%2$s</string>
++    <string name="junk_delete_none">删除所选</string>
++    <string name="junk_delete_selected">删除所选（%1$d 项 · %2$s）</string>
++    <string name="junk_confirm_title">确认删除</string>
++    <string name="junk_confirm_message">将永久删除 %1$d 项，共 %2$s，删除后不可恢复。</string>
++    <string name="junk_confirm_ok">删除</string>
++    <string name="junk_confirm_cancel">取消</string>
++    <string name="junk_deleting">正在删除…</string>
++    <string name="junk_deleted">已删除 %1$d 项，释放 %2$s</string>
++    <string name="junk_deleted_partial">已删除 %1$d 项，释放 %2$s（%3$d 项未能删除）</string>
++    <string name="junk_delete_failed">删除失败，详见日志</string>
++    <string name="junk_entry_desc">扫描公共存储中的临时文件、APK 残留、空文件夹与应用缓存并清理</string>
  </resources>
 diff -ruN a/app/src/main/res/values-zh-rTW/strings.xml carplay-442/app/src/main/res/values-zh-rTW/strings.xml
 --- a/app/src/main/res/values-zh-rTW/strings.xml
@@ -2797,7 +3483,7 @@ diff -ruN a/app/src/main/res/values/strings.xml carplay-442/app/src/main/res/val
      <string name="home_action_back_to_carplay">Back to Apple CarPlay</string>
      <string name="home_action_start_carplay_wireless">Start Wireless CarPlay</string>
      <string name="home_action_connect_carplay_usb">Check USB connection</string>
-@@ -2257,4 +2270,43 @@
+@@ -2257,4 +2270,73 @@
      <string name="mic_device_type_usb">USB</string>
      <string name="mic_device_type_wired">Wired Headset</string>
      <string name="mic_device_type_builtin">Built-in</string>
@@ -2840,6 +3526,36 @@ diff -ruN a/app/src/main/res/values/strings.xml carplay-442/app/src/main/res/val
 +    <string name="memory_clean_done_cache_only">Cleared %1$s of cache\nAvailable memory %2$s → %3$s</string>
 +    <string name="memory_clean_failed">Cleanup failed, see the logs</string>
 +    <string name="memory_clean_entry_desc">See RAM usage, clear app caches and end background apps</string>
++
++    <!-- Junk clean (CarPlay KitKat) -->
++    <string name="junk_clean_title">Junk clean</string>
++    <string name="junk_clean_close">Back</string>
++    <string name="junk_rescan">Rescan</string>
++    <string name="junk_scanning">Scanning storage…</string>
++    <string name="junk_clean_hint">Scans shared storage only: temp/log files, leftover APKs, empty folders, thumbnail caches and other apps\' external caches. This app\'s own folder is skipped</string>
++    <string name="junk_summary">Found %1$s, %2$d items can be cleaned</string>
++    <string name="junk_empty">No junk files found</string>
++    <string name="junk_scan_failed">Scan failed, see the logs</string>
++    <string name="junk_truncated_note">Many files: only the first 400 items are listed; delete them and scan again</string>
++    <string name="junk_group_title">%1$s (%2$d items · %3$s)</string>
++    <string name="junk_group_temp">Temp / log files</string>
++    <string name="junk_group_apk">Leftover APKs</string>
++    <string name="junk_group_empty_dir">Empty folders</string>
++    <string name="junk_group_thumbnails">Thumbnail caches</string>
++    <string name="junk_group_app_cache">App external caches</string>
++    <string name="junk_group_cap_note">Only the first %1$d items are listed; the other %2$d follow the category checkbox (out of %3$d items)</string>
++    <string name="junk_item_text">%1$s · %2$s</string>
++    <string name="junk_delete_none">Delete selected</string>
++    <string name="junk_delete_selected">Delete selected (%1$d items · %2$s)</string>
++    <string name="junk_confirm_title">Confirm delete</string>
++    <string name="junk_confirm_message">Permanently delete %1$d items (%2$s)? This cannot be undone.</string>
++    <string name="junk_confirm_ok">Delete</string>
++    <string name="junk_confirm_cancel">Cancel</string>
++    <string name="junk_deleting">Deleting…</string>
++    <string name="junk_deleted">Deleted %1$d items, freed %2$s</string>
++    <string name="junk_deleted_partial">Deleted %1$d items, freed %2$s (%3$d items could not be deleted)</string>
++    <string name="junk_delete_failed">Delete failed, see the logs</string>
++    <string name="junk_entry_desc">Scan shared storage for temp files, leftover APKs, empty folders and app caches, then clean them</string>
  </resources>
 diff -ruN a/app/src/main/res/xml/shortcuts.xml carplay-442/app/src/main/res/xml/shortcuts.xml
 --- a/app/src/main/res/xml/shortcuts.xml
@@ -3150,6 +3866,51 @@ diff -ruN a/app/src/test/java/com/andrerinas/openheadunit/utils/AppLogRingBuffer
      fun `clear resets size and dropped count`() {
          val buf = AppLogRingBuffer(capacity = 2)
          buf.record("I", "OPENHU", "a", 1000L)
+diff -ruN a/app/src/test/java/com/andrerinas/openheadunit/utils/JunkRulesTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/utils/JunkRulesTest.kt
+--- /dev/null
++++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/utils/JunkRulesTest.kt
+@@ -0,0 +1,41 @@
++package com.andrerinas.openheadunit.utils
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class JunkRulesTest {
++
++    @Test
++    fun `apk and temp files are classified regardless of case`() {
++        assertEquals(JunkCategory.APK, JunkRules.categoryForFile("update.APK"))
++        assertEquals(JunkCategory.TEMP, JunkRules.categoryForFile("car.log"))
++        assertEquals(JunkCategory.TEMP, JunkRules.categoryForFile("a.TMP"))
++        assertEquals(JunkCategory.TEMP, JunkRules.categoryForFile("crash.dmp"))
++        assertNull(JunkRules.categoryForFile("photo.jpg"))
++        assertNull(JunkRules.categoryForFile("notes.txt"))
++    }
++
++    @Test
++    fun `thumbnail directories and skipped paths are recognised`() {
++        assertTrue(JunkRules.isThumbnailDir(".thumbnails"))
++        assertTrue(JunkRules.isThumbnailDir(".Thumbnails"))
++        assertFalse(JunkRules.isThumbnailDir("thumbnails"))
++        assertTrue(JunkRules.isSkippedDirPath("Android/obb"))
++        assertTrue(JunkRules.isSkippedDirPath("Android/obb/com.example"))
++        assertTrue(JunkRules.isSkippedDirPath("lost.dir"))
++        assertFalse(JunkRules.isSkippedDirPath("Android"))
++        assertFalse(JunkRules.isSkippedDirPath("Android/data"))
++    }
++
++    @Test
++    fun `default selection keeps only the safe categories checked`() {
++        assertTrue(JunkCategory.TEMP.defaultSelected)
++        assertTrue(JunkCategory.APK.defaultSelected)
++        assertTrue(JunkCategory.EMPTY_DIR.defaultSelected)
++        assertFalse(JunkCategory.THUMBNAILS.defaultSelected)
++        assertFalse(JunkCategory.APP_CACHE.defaultSelected)
++    }
++}
 diff -ruN a/app/src/test/java/com/andrerinas/openheadunit/utils/MemoryCleanPolicyTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/utils/MemoryCleanPolicyTest.kt
 --- /dev/null
 +++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/utils/MemoryCleanPolicyTest.kt
