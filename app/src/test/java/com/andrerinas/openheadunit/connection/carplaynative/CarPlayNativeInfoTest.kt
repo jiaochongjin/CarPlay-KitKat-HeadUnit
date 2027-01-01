@@ -56,4 +56,22 @@ class CarPlayNativeInfoTest {
         val cfg = CarPlayNativeInfo.config(product, "AA:BB:CC:DD:EE:FF", 1920, 1200, 320, opts)
         assertEquals(InfoPlist.mmAtDpi(cfg.main.widthPixels, 200.0), cfg.main.widthPhysicalMm)
     }
+
+    @Test
+    fun `smooth display scale shrinks the declared picture and keeps the density ratio`() {
+        val opts = CarPlayNativeOptions(fps = 24, displayScalePercent = 75)
+        val cfg = CarPlayNativeInfo.config(product, "AA:BB:CC:DD:EE:FF", 1024, 600, 160, opts)
+        assertEquals(24L, cfg.main.fps)
+        assertEquals(768L, cfg.main.widthPixels)
+        assertEquals(450L, cfg.main.heightPixels)
+        assertEquals(InfoPlist.mmAtDpi(768L, 160.0), cfg.main.widthPhysicalMm)
+    }
+
+    @Test
+    fun `scaledEven keeps dimensions even and at least two`() {
+        assertEquals(768, CarPlayNativeInfo.scaledEven(1024, 75))
+        assertEquals(450, CarPlayNativeInfo.scaledEven(600, 75))
+        assertEquals(2, CarPlayNativeInfo.scaledEven(2, 50))
+        assertEquals(1024, CarPlayNativeInfo.scaledEven(1024, 100))
+    }
 }

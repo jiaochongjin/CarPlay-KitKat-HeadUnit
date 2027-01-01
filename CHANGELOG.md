@@ -1,5 +1,14 @@
 # Changelog
 
+### 1.0.0.10-test · 测试版 — CarPlay 车机版（Android 4.4.2）
+- 优化车机卡顿（针对老车机 2.4GHz Wi-Fi + 弱解码）：
+  - **日志默认关闭**：默认日志级别改为 ``SILENT``（不再为每条日志做格式化/取调用栈、不写环形缓冲与文件）；「日志」页新增「开启日志 / 关闭日志」按钮，连接有问题时一键开启（INFO 级别，界面即可看到并支持复制/保存），排查完再关闭；设置里的日志级别、导出流程保持不变
+  - **流畅模式（默认开启，设置 → 视频 → 流畅模式）**：原生 CarPlay 向 iPhone 声明的最高帧率封顶 24 帧（不再按帧率上限 30/60），画面按面板分辨率的 0.75× 声明（宽高保持偶数，车机端放大显示，界面缩放比例不变），降低 2.4GHz 带宽与老车机解码压力；关闭后恢复按 `fpsLimit` 与面板原始分辨率；下次连接生效
+  - **触控 MOVE 合帧发送**：新增 `CarPlayTouchCoalescer`，按下/抬起/取消立即发送，滑动过程中的 MOVE 只保留最新位置、每 24ms 最多发一次，避免高频率触控事件占满 AirPlay 事件队列拖慢点击
+  - 投屏期间的后台线程（蓝牙控制探测、绑定设备探测等）本来就会在会话建立时暂停，首页流光动画在离开首页时停止，解码输出线程在 Android 4.4 上已由 `LegacyOptimizer` 提到高优先级，本次未再改动
+  - 新增单测 `CarPlayTouchCoalescerTest`，`CarPlayNativeInfoTest` 增加流畅模式缩放断言
+- 版本号 `1.0.0.10`（versionCode 453），可直接覆盖 1.0.0.9（452）；仍为测试版，待实车复测
+
 ### 1.0.0.9-test · 测试版 — CarPlay 车机版（Android 4.4.2）
 - 按 DiPlay 对齐「蓝牙传输」与「无线投屏协议」：
   - **蓝牙（移植 DiPlay `BluetoothRfcommDuplexStream` / `BluetoothLinkCheck` / `connectBluetoothSocket`）**：出站直连已配对 iPhone 的 iAP2 Device UUID（`…cafe`），连接限时 15 秒（超时关 socket 解除阻塞）；连接前/后记录蓝牙快照（bondState、缓存服务数量、是否缓存 iAP2 服务）；连接返回后先在启动读线程与 iAP2 前同时取到输入/输出流，空流按类型化错误记录；读队列上限 64 KiB / 8 KiB 分块、单守护读线程、首字节/读取次数/失败类型写入日志；`flush()` 被车机以 EACCES/EPERM 拒绝时改为不再 flush 继续发送

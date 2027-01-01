@@ -45,12 +45,18 @@ data class CarPlayNativeOptions(
     val displaySizePreset: SystemOptimizer.DisplaySizePreset? = null,
     val showOemIcon: Boolean = true,
     val oemIcons: List<InfoPlist.Icon> = emptyList(),
+    /** 车机版魔改：流畅模式向 iPhone 声明的画面缩放百分比（100 = 面板原始分辨率，75 = 0.75×，车机端放大显示）。 */
+    val displayScalePercent: Int = 100,
 ) {
     companion object {
         // Must match Settings.fpsLimit's default; 60 overloads the Android 4.x units this fork targets.
         const val DEFAULT_FPS = 30
         const val MIN_FPS = 15
         const val MAX_FPS = 60
+        /** 车机版魔改：流畅模式的帧率上限（24 帧）与画面缩放（0.75×）。 */
+        const val SMOOTH_FPS = 24
+        const val SMOOTH_DISPLAY_SCALE_PERCENT = 75
+        const val MIN_DISPLAY_SCALE_PERCENT = 50
 
         fun fromSettings(
             settings: Settings,
@@ -64,15 +70,17 @@ data class CarPlayNativeOptions(
                 else -> systemNightNow
             }
             val showOem = !settings.hideExitButton
+            val smooth = settings.smoothMode
             return CarPlayNativeOptions(
                 rightHandDrive = settings.rightHandDrive,
                 nightMode = night,
                 disableAudioOutput = !settings.enableAudioSink,
-                fps = settings.fpsLimit,
+                fps = if (smooth) minOf(settings.fpsLimit, SMOOTH_FPS) else settings.fpsLimit,
                 overrideDpi = settings.carPlayDpi,
                 displaySizePreset = displaySizePreset,
                 showOemIcon = showOem,
                 oemIcons = if (showOem) oemIcons else emptyList(),
+                displayScalePercent = if (smooth) SMOOTH_DISPLAY_SCALE_PERCENT else 100,
             )
         }
     }
@@ -93,7 +101,12 @@ object CarPlayNativeInfo {
         options: CarPlayNativeOptions = CarPlayNativeOptions(),
         wireless: Boolean = false,
     ): InfoPlist.Config {
-        val (width, height) = CarPlayBoxMessages.openSize(displayWidth, displayHeight)
+        val (openWidth, openHeight) = CarPlayBoxMessages.openSize(displayWidth, displayHeight)
+        // 车机版魔改：流畅模式按比例缩小声明的画面尺寸（宽高保持偶数），物理尺寸按同一 DPI 同步换算，
+        // 因此 iPhone 端的界面缩放比例不变，只是像素更少、码率更低、老车机解码更轻。
+        val scalePercent = options.displayScalePercent.coerceIn(CarPlayNativeOptions.MIN_DISPLAY_SCALE_PERCENT, 100)
+        val width = scaledEven(openWidth, scalePercent)
+        val height = scaledEven(openHeight, scalePercent)
         val effectiveDpi = CarPlayDpiPolicy.effectiveDpi(
             storedCarPlayDpi = options.overrideDpi,
             displayWidth = displayWidth,
@@ -131,4 +144,8 @@ object CarPlayNativeInfo {
             wirelessMediaAudio = wireless,
         )
     }
+
+    /** Scales an even dimension by [scalePercent], keeping it even (H.264 requires even dimensions) and at least 2. */
+    internal fun scaledEven(size: Int, scalePercent: Int): Int =
+        if (scalePercent >= 100) size else maxOf(2, (size * scalePercent / 100) and 1.inv())
 }

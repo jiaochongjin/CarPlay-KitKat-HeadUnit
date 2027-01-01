@@ -430,6 +430,9 @@
     <string name="gal_compatibility_mode_help">请求 GAL 1.2（Android Auto 协议的原始版本），而不是手机支持的最新版本。较新的版本增加了音频、视频和显示功能。如果手机能连接但随后出现异常，请开启此项。下次连接时生效。</string>
     <string name="fps_limit">帧率上限 (FPS)</string>
     <string name="fps_limit_help">本机向 Android Auto 请求的最高帧率。60 的动画更流畅，但需要更多带宽和解码能力。如果画面延迟或卡顿，请选择 30。下次连接时生效。</string>
+    <string name="smooth_mode">流畅模式</string>
+    <string name="smooth_mode_summary">降低投屏帧率与分辨率，优先保证操作跟手</string>
+    <string name="smooth_mode_help">开启后，原生 CarPlay 向 iPhone 请求的最高帧率为 24 帧、画面按面板分辨率的 0.75 倍声明（车机端放大显示），减少 2.4GHz Wi-Fi 带宽占用与老车机解码压力；滑动触控也会合并发送，点击更跟手。关闭后按上面的帧率上限与面板原始分辨率投屏。下次连接时生效。</string>
     <string name="save">保存</string>
     <string name="save_and_restart">保存（需要重新连接）</string>
     <string name="add_new">添加</string>
@@ -910,6 +913,12 @@
     <string name="log_viewer_save_failed">保存日志失败：%1$s</string>
     <string name="log_viewer_cleared">已清空日志</string>
     <string name="log_viewer_entry_desc">在应用内查看最近日志，可复制或保存文件</string>
+    <string name="log_viewer_log_toggle_on">开启日志</string>
+    <string name="log_viewer_log_toggle_off">关闭日志</string>
+    <string name="log_viewer_logging_on">日志记录已开启（排查完请关闭）</string>
+    <string name="log_viewer_logging_off">日志记录已关闭（默认关闭以省性能）</string>
+    <string name="log_viewer_empty_off">日志记录已关闭。连接有问题时点上方「开启日志」，再复现一次即可看到记录。</string>
+    <string name="log_viewer_empty_on">暂无日志</string>
     <string name="carplay_wireless_link">无线 CarPlay 网络</string>
     <string name="carplay_wireless_link_help">车机热点：iPhone 加入车机自己的热点（默认名称 ca、密码 123456789），或车机已连接的有密码 WiFi 网络。这是默认设置，4.4.2 老车机推荐。\n\nWi-Fi Direct：车机为 iPhone 创建自己的 P2P 网络。当车机热点方式无法使用时，请选择此项。网络必须有密码。iPhone 自带的 Personal Hotspot 无法使用。</string>
     <string name="carplay_wireless_link_wifi_direct">Wi-Fi Direct（2.4GHz 自动）</string>

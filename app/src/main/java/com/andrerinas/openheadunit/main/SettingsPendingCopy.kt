@@ -35,6 +35,7 @@ class SettingsPendingCopy {
     var videoCodec: String? = null
     var galCompatibilityMode: Boolean? = null
     var fpsLimit: Int? = null
+    var smoothMode: Boolean? = null
     var bluetoothAddress: String? = null
     var bluetoothAnnounceSkip: Boolean? = null
     var enableAudioSink: Boolean? = null
@@ -149,6 +150,7 @@ class SettingsPendingCopy {
         videoCodec = settings.videoCodec
         galCompatibilityMode = settings.galCompatibilityMode
         fpsLimit = settings.fpsLimit
+        smoothMode = settings.smoothMode
         bluetoothAddress = settings.bluetoothAddress
         bluetoothAnnounceSkip = BluetoothAnnouncePolicy.isSkip(settings.bluetoothAnnounceMode)
         enableAudioSink = settings.enableAudioSink
@@ -277,6 +279,7 @@ class SettingsPendingCopy {
         videoCodec != settings.videoCodec ||
         galCompatibilityMode != settings.galCompatibilityMode ||
         fpsLimit != settings.fpsLimit ||
+        smoothMode != settings.smoothMode ||
         bluetoothAddress != settings.bluetoothAddress ||
         bluetoothAnnounceSkip != BluetoothAnnouncePolicy.isSkip(settings.bluetoothAnnounceMode) ||
         enableAudioSink != settings.enableAudioSink ||

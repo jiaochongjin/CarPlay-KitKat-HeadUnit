@@ -14,6 +14,8 @@ import android.widget.Toast
 import com.andrerinas.openheadunit.R
 import com.andrerinas.openheadunit.app.BaseActivity
 import com.andrerinas.openheadunit.utils.AppLog
+import com.andrerinas.openheadunit.utils.LogExporter
+import com.andrerinas.openheadunit.utils.Settings
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -32,6 +34,7 @@ class LogViewActivity : BaseActivity() {
     private lateinit var textView: TextView
     private lateinit var statusView: TextView
     private lateinit var scrollView: ScrollView
+    private lateinit var toggleButton: Button
     private val handler = Handler(Looper.getMainLooper())
     private var lastShown: String? = null
 
@@ -48,6 +51,8 @@ class LogViewActivity : BaseActivity() {
         textView = findViewById(R.id.log_text)
         statusView = findViewById(R.id.log_status)
         scrollView = findViewById(R.id.log_scroll)
+        toggleButton = findViewById(R.id.log_toggle)
+        toggleButton.setOnClickListener { toggleLogging() }
         findViewById<Button>(R.id.log_refresh).setOnClickListener { render(force = true) }
         findViewById<Button>(R.id.log_close).setOnClickListener { finish() }
         findViewById<Button>(R.id.log_copy).setOnClickListener { copyLogs() }
@@ -76,10 +81,42 @@ class LogViewActivity : BaseActivity() {
         val snapshot = AppLog.recentLogText()
         if (!force && snapshot == lastShown) return
         lastShown = snapshot
-        textView.text = snapshot
-        val lines = snapshot.count { it == '\n' } + 1
-        statusView.text = getString(R.string.log_viewer_status, lines)
+        val loggingOn = loggingEnabled()
+        toggleButton.text = getString(if (loggingOn) R.string.log_viewer_log_toggle_off else R.string.log_viewer_log_toggle_on)
+        textView.text = snapshot.ifEmpty {
+            getString(if (loggingOn) R.string.log_viewer_empty_on else R.string.log_viewer_empty_off)
+        }
+        val lines = if (snapshot.isEmpty()) 0 else snapshot.count { it == '\n' } + 1
+        val state = getString(if (loggingOn) R.string.log_viewer_logging_on else R.string.log_viewer_logging_off)
+        statusView.text = getString(R.string.log_viewer_status, lines) + " · " + state
         scrollView.post { scrollView.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun loggingEnabled(): Boolean =
+        Settings(this).exporterLogLevel != LogExporter.LogLevel.SILENT
+
+    /**
+     * 车机版魔改：日志默认关闭以省性能，排查连接问题时在这里一键开启/关闭。
+     * 开启后写 INFO 级别到内存环形缓冲（界面即可看到），关闭时同时停止文件捕获。
+     */
+    private fun toggleLogging() {
+        val settings = Settings(this)
+        val enable = settings.exporterLogLevel == LogExporter.LogLevel.SILENT
+        if (enable) {
+            settings.exporterLogLevel = LogExporter.LogLevel.INFO
+            AppLog.init(settings, applicationContext)
+        } else {
+            settings.exporterLogLevel = LogExporter.LogLevel.SILENT
+            settings.exporterCaptureEnabled = false
+            if (settings.logSource == Settings.LogSource.APPLOG_FILE) {
+                AppLog.init(settings, applicationContext)
+            } else if (LogExporter.isCapturing) {
+                LogExporter.stopCapture()
+            }
+            AppLog.init(settings, applicationContext)
+        }
+        render(force = true)
+        Toast.makeText(this, getString(if (enable) R.string.log_viewer_logging_on else R.string.log_viewer_logging_off), Toast.LENGTH_SHORT).show()
     }
 
     private fun copyLogs() {

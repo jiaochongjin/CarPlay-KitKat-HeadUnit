@@ -548,8 +548,10 @@ class Settings(private val context: Context) {
             prefs.edit().putStringSet(KEY_BINDINGS, set).apply()
         }
 
+    // 车机版魔改：日志默认关闭（SILENT）。旧车机上每条日志的格式化（取调用点栈）都要花 CPU，
+    // 正常使用时不需要记录，排查问题时在「日志」页一键开启记录即可。
     var exporterLogLevel: LogExporter.LogLevel
-        get() = LogExporter.LogLevel.entries.getOrElse(prefs.getInt(KEY_LOG_LEVEL, LogExporter.LogLevel.INFO.ordinal)) { LogExporter.LogLevel.INFO }
+        get() = LogExporter.LogLevel.entries.getOrElse(prefs.getInt(KEY_LOG_LEVEL, LogExporter.LogLevel.SILENT.ordinal)) { LogExporter.LogLevel.SILENT }
         set(value) { prefs.edit().putInt(KEY_LOG_LEVEL, value.ordinal).apply() }
 
     enum class LogSource {
@@ -1509,6 +1511,15 @@ class Settings(private val context: Context) {
     var fpsLimit: Int
         get() = prefs.getInt("fps-limit", 30)
         set(value) { prefs.edit().putInt("fps-limit", value).apply() }
+
+    /**
+     * 车机版魔改：流畅模式（默认开启）。开启时原生 CarPlay 向 iPhone 声明的帧率封顶 24 帧、
+     * 画面按 0.75× 分辨率声明（车机端放大显示），并合并高频率的触控移动事件，优先保证老车机上
+     * 操作跟手；关闭后回到 [fpsLimit] 与面板原始分辨率。下次连接时生效。
+     */
+    var smoothMode: Boolean
+        get() = prefs.getBoolean("smooth-mode", true)
+        set(value) { prefs.edit().putBoolean("smooth-mode", value).apply() }
 
     /**
      * Whether a wireless session on a radio with no 5 GHz band is asked for less than the settings

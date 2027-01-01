@@ -223,6 +223,7 @@ class SettingsFragment : Fragment() {
     private var pendingVideoCodec by pending::videoCodec
     private var pendingGalCompatibilityMode by pending::galCompatibilityMode
     private var pendingFpsLimit by pending::fpsLimit
+    private var pendingSmoothMode by pending::smoothMode
     private var pendingBluetoothAddress by pending::bluetoothAddress
     private var pendingBluetoothAnnounceSkip by pending::bluetoothAnnounceSkip
     private var pendingEnableAudioSink by pending::enableAudioSink
@@ -718,7 +719,8 @@ class SettingsFragment : Fragment() {
         // makes the next session render. See VideoStarvationPolicy.shouldCap.
         val videoProfileChanged =
             (pendingResolution != null && pendingResolution != settings.resolutionId) ||
-                (pendingFpsLimit != null && pendingFpsLimit != settings.fpsLimit)
+                (pendingFpsLimit != null && pendingFpsLimit != settings.fpsLimit) ||
+                (pendingSmoothMode != null && pendingSmoothMode != settings.smoothMode)
         if (videoProfileChanged) {
             settings.videoProfileStarvationCapStored = false
             if (settings.videoProfileStarvationCapLinks.isNotEmpty()) settings.videoProfileStarvationCapLinks = emptySet()
@@ -736,6 +738,7 @@ class SettingsFragment : Fragment() {
         pendingVideoCodec?.let { if (it != settings.videoCodec) settings.videoCodec = it }
         pendingGalCompatibilityMode?.let { if (it != settings.galCompatibilityMode) settings.galCompatibilityMode = it }
         pendingFpsLimit?.let { if (it != settings.fpsLimit) settings.fpsLimit = it }
+        pendingSmoothMode?.let { if (it != settings.smoothMode) settings.smoothMode = it }
         pendingBluetoothAddress?.let { if (it != settings.bluetoothAddress) settings.bluetoothAddress = it }
         pendingBluetoothAnnounceSkip?.let {
             if (it != BluetoothAnnouncePolicy.isSkip(settings.bluetoothAnnounceMode)) {
@@ -939,6 +942,7 @@ class SettingsFragment : Fragment() {
                           pendingVideoCodec != settings.videoCodec ||
                           pendingGalCompatibilityMode != settings.galCompatibilityMode ||
                           pendingFpsLimit != settings.fpsLimit ||
+                          pendingSmoothMode != settings.smoothMode ||
                           pendingDpi != settings.dpiPixelDensity ||
                           pendingPixelAspectRatioE4 != settings.pixelAspectRatioE4 ||
                           pendingStaticBSSID != settings.staticBSSID ||
@@ -970,6 +974,7 @@ class SettingsFragment : Fragment() {
                           pendingVideoCodec != settings.videoCodec ||
                           pendingGalCompatibilityMode != settings.galCompatibilityMode ||
                           pendingFpsLimit != settings.fpsLimit ||
+                          pendingSmoothMode != settings.smoothMode ||
                           pendingDpi != settings.dpiPixelDensity ||
                           pendingPixelAspectRatioE4 != settings.pixelAspectRatioE4 ||
                           pendingStaticBSSID != settings.staticBSSID ||
@@ -2063,6 +2068,20 @@ class SettingsFragment : Fragment() {
                         updateSettingsList()
                     }
                     .show()
+            }
+        ))
+
+        items.add(SettingItem.ToggleSettingEntry(
+            stableId = "smoothMode",
+            nameResId = R.string.smooth_mode,
+            descriptionResId = R.string.smooth_mode_summary,
+            helpResId = R.string.smooth_mode_help,
+            searchKeywords = "smooth lag fps resolution performance 流畅 卡顿",
+            isChecked = pendingSmoothMode ?: settings.smoothMode,
+            onCheckedChanged = { isChecked ->
+                pendingSmoothMode = isChecked
+                checkChanges()
+                updateSettingsList()
             }
         ))
 

@@ -23,6 +23,16 @@
             android:textStyle="bold" />
 
         <Button
+            android:id="@+id/log_toggle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="0dp"
+            android:paddingLeft="10dp"
+            android:paddingRight="10dp"
+            android:text="@string/log_viewer_log_toggle_on"
+            android:textSize="13sp" />
+
+        <Button
             android:id="@+id/log_refresh"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

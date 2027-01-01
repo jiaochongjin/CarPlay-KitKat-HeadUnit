@@ -34,6 +34,10 @@ class CarPlayNativeActivity : CarPlayScreenActivity() {
         get() = AapService.instance?.carPlayWirelessManagerIfMade
     private var usingWireless = false
     private val touch = CarPlayNativeTouch()
+    /** 车机版魔改：滑动中的 MOVE 合帧发送（按下/抬起立即发），减轻老车机点击迟滞。 */
+    private val touchCoalescer: CarPlayTouchCoalescer by lazy {
+        CarPlayTouchCoalescer(send = { points -> sendTouchPoints(points) })
+    }
     private var loadingOverlay: android.view.View? = null
     private var isKeyEventReceiverRegistered = false
 
@@ -239,19 +243,33 @@ class CarPlayNativeActivity : CarPlayScreenActivity() {
     private fun onTouch(event: MotionEvent): Boolean {
         val size = if (usingWireless) wirelessManager?.videoSize?.value else wiredManager?.videoSize?.value
         if (size == null) return true
-        val ending = event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL
-        val lifting = if (event.actionMasked == MotionEvent.ACTION_POINTER_UP) event.actionIndex else -1
-        val (cw, ch) = contentSize()
+        val action = event.actionMasked
+        val ending = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+        val pressing = action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN
+        val lifting = if (action == MotionEvent.ACTION_POINTER_UP) event.actionIndex else -1
         val points = (0 until event.pointerCount).map { i ->
             val (x, y) = toContent(event.getX(i), event.getY(i))
             CarPlayNativeTouch.Point(event.getPointerId(i), x, y, down = !ending && i != lifting)
         }
+        // 车机版魔改：按下/抬起/取消立即发送；滑动中的 MOVE 合帧发送，只保留最新位置。
+        touchCoalescer.submit(points, urgent = ending || pressing)
+        return true
+    }
+
+    /** Maps one (possibly coalesced) batch of touch points and hands it to the live session. */
+    private fun sendTouchPoints(points: List<CarPlayNativeTouch.Point>) {
+        val size = (if (usingWireless) wirelessManager?.videoSize?.value else wiredManager?.videoSize?.value) ?: return
+        val (cw, ch) = contentSize()
         val contacts = touch.contacts(points, cw.toFloat(), ch.toFloat(), size.first, size.second, settings.videoFitMode)
         if (contacts.isNotEmpty()) {
             if (usingWireless) wirelessManager?.sendTouch(contacts) else wiredManager?.sendTouch(contacts)
         }
-        if (ending) touch.reset()
-        return true
+        if (points.none { it.down }) touch.reset()
+    }
+
+    override fun onDestroy() {
+        touchCoalescer.reset()
+        super.onDestroy()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

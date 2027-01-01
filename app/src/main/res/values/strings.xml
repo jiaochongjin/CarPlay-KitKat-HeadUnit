@@ -826,6 +826,9 @@
     <string name="gal_compatibility_mode_help">Requests GAL 1.2, the original Android Auto protocol version, in place of the newest version the phone supports. Newer versions add audio, video and display features. Turn this on if a phone connects but then misbehaves. Applies at the next connection.</string>
     <string name="fps_limit">FPS Limit</string>
     <string name="fps_limit_help">The highest frame rate this unit asks Android Auto for. 60 gives smoother motion, but needs more bandwidth and decoder power. Choose 30 if the picture lags or stutters. Applies at the next connection.</string>
+    <string name="smooth_mode">Smooth mode</string>
+    <string name="smooth_mode_summary">Lower projection frame rate and resolution to keep touch responsive</string>
+    <string name="smooth_mode_help">When on, native CarPlay asks the iPhone for at most 24 fps and declares the picture at 0.75× the panel resolution (scaled up on the unit), cutting 2.4 GHz Wi-Fi bandwidth and decoder load on older head units; touch moves are coalesced so taps respond sooner. When off, the FPS limit above and the full panel resolution are used. Applies at the next connection.</string>
     <string name="save">Save</string>
     <string name="save_and_restart">Save (Reconnect needed)</string>
     <string name="add_new">Add new</string>
@@ -1802,6 +1805,12 @@
     <string name="log_viewer_save_failed">Failed to save logs: %1$s</string>
     <string name="log_viewer_cleared">Logs cleared</string>
     <string name="log_viewer_entry_desc">View recent logs in the app, copy or save to a file</string>
+    <string name="log_viewer_log_toggle_on">Enable logs</string>
+    <string name="log_viewer_log_toggle_off">Disable logs</string>
+    <string name="log_viewer_logging_on">Log recording is on (turn it off after troubleshooting)</string>
+    <string name="log_viewer_logging_off">Log recording is off (off by default to save performance)</string>
+    <string name="log_viewer_empty_off">Log recording is off. If a connection fails, tap “Enable logs” above and reproduce the problem once to see the records.</string>
+    <string name="log_viewer_empty_on">No logs yet</string>
     <string name="carplay_wireless_link">Wireless CarPlay network</string>
     <string name="carplay_wireless_link_help">Head-unit hotspot: the iPhone joins the head unit\'s own hotspot (default name ca, password 123456789), or a password-protected WiFi network the head unit is already on. This is the default and recommended on old Android 4.4.2 units.\n\nWiFi Direct: the head unit makes its own P2P network for the iPhone. Use it when the head-unit hotspot does not work. The network must have a password. The iPhone\'s own Personal Hotspot does not work.</string>
     <string name="carplay_wireless_link_wifi_direct">Wi-Fi Direct (2.4GHz auto)</string>
