@@ -3,14 +3,14 @@ package com.andrerinas.openheadunit.connection.carplaynative.wireless
 /** Which network wireless CarPlay puts the iPhone on. */
 enum class CarPlayWirelessLink(val id: Int) {
 
-    /** A WiFi Direct group with this unit as owner. The default. */
+    /** A WiFi Direct group with this unit as owner. Optional fallback. */
     WIFI_DIRECT(0),
 
-    /** A WPA2 network the unit is already on: its own hotspot or a shared router. The user names it and gives the password. */
+    /** A WPA2 network the unit is already on: its own hotspot or a shared router. The user names it and gives the password. The default. */
     NAMED_NETWORK(1);
 
     companion object {
-        val DEFAULT = WIFI_DIRECT
+        val DEFAULT = NAMED_NETWORK
 
         fun byIdOrDefault(id: Int): CarPlayWirelessLink = entries.firstOrNull { it.id == id } ?: DEFAULT
     }

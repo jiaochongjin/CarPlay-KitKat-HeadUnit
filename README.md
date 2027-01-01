@@ -2,7 +2,7 @@
 
 > 基于开源项目 [open-headunit](https://github.com/andreknieriem/open-headunit)（4.3.0-beta1，commit `6b15bdc`）魔改的 **Android 4.4.2（API 19）车机用无线 CarPlay 接收端**。
 >
-> **状态：测试版（真机首测可连上，v1.0.0.0 修复三项反馈后待复测）。** CarPlay 完全由本 App 纯软件实现，**非 Apple 认证**，与 Apple Inc.、Google LLC 无任何隶属或背书关系。
+> **状态：测试版（真机首测可连上；v1.0.0.0 已修复无声/音量键/卡顿待复测；v1.0.0.1 默认改为车机热点，待实车验证）。** CarPlay 完全由本 App 纯软件实现，**非 Apple 认证**，与 Apple Inc.、Google LLC 无任何隶属或背书关系。
 >
 > **真机首测记录**：v4.4.2-test 已在长安锐程 CC 2020 款（非蓝鲸版）inCall 3.0 车机上成功连上无线 CarPlay 并显示画面；反馈问题为「没有声音 / 音量加减会暂停音乐 / 点击界面很卡」，v1.0.0.0 针对这三项修复，仍为测试版，待实车复测。
 
@@ -14,7 +14,7 @@
 - **纯软件 MFi 身份**：参考 DiPlay 思路，内置一份从公开固件提取的实验性 MFi 配件身份（首次启动写入应用私有目录），无需 MFi 芯片、无需手工导证书；
 - **面向 Android 4.4.2**：minSdk 16、targetSdk 36，按 API 19 做过兼容性审计（见 `docs/reports/api19-audit.md`），可安装于 4.1+ 老车机；
 - **默认即 CarPlay**：首次启动直接进入主界面并预置 `CarPlay / Wi-Fi（无线）` 等默认项，跳过引导向导；
-- **2.4GHz / 车机热点适配**：无线链路不强制 5GHz；推荐「车机热点」方式，Wi-Fi Direct 2.4GHz 作为备用；
+- **2.4GHz / 车机热点默认**：无线链路不强制 5GHz；默认使用「车机热点」方式（默认热点名 `ca`、密码 `123456789`），Wi-Fi Direct 2.4GHz 作为备用；
 - USB CarPlay 盒子（Carlinkit CPC200-CCPA / AutoKit 兼容，USB VID:PID `1314:1520` / `1314:1521`）仅作为**可选备用**，非必需；原生有线 CarPlay 代码保留但不是本版支持重点（不把 iPhone 设为 USB 拉起条件）。
 
 已适配参考车型：长安锐程 CC 2020 款（非蓝鲸版）/ inCall 3.0 老车机 —— Android 4.4.2（API 19）、2GB+32GB、2.4GHz Wi-Fi。
@@ -23,7 +23,7 @@
 
 | 文档 | 内容 |
 |---|---|
-| [使用说明.md](使用说明.md) | 车机安装、2.4GHz 无线 CarPlay 两种网络方式、设置项、FAQ、免责声明 |
+| [使用说明.md](使用说明.md) | 车机安装、2.4GHz 无线 CarPlay 两种网络方式、应用内日志查看、设置项、FAQ、免责声明 |
 | [魔改说明.md](魔改说明.md) | 相对上游 open-headunit 的逐项改动、内置身份机制、构建方法、API 19 兼容性 |
 | [docs/reports/](docs/reports/) | 构建与 APK 校验报告、代码自洽性审查、API 19 静态审计、原生无线路径取证（文件+行号） |
 | [docs/mod.patch](docs/mod.patch) | 相对上游 `open-headunit` 4.3.0-beta1 的完整源码补丁（14 个文件） |
@@ -31,8 +31,8 @@
 ### 车机端前置条件（摘要）
 
 1. 车机可安装第三方 APK（长安 20/21 款车机默认限制安装，需先工程模式 / ADB 解锁，再 `adb install` 或 U 盘安装）；
-2. 车机蓝牙与 iPhone 配对；车机有 2.4GHz Wi-Fi（可开热点，或支持 Wi-Fi Direct）；
-3. 推荐流程：车机开 2.4GHz 热点 → App 设置里「CarPlay 无线网络」选「车机热点（2.4GHz 推荐）」并填热点 SSID/密码 → 蓝牙配对 iPhone → iPhone 端确认 CarPlay；
+2. 车机蓝牙与 iPhone 配对；车机有 2.4GHz Wi-Fi（默认用车机热点，Wi-Fi Direct 作备用）；
+3. 默认流程：在车机系统设置里开 2.4GHz 热点（名称 `ca`、密码 `123456789`，或与 App 设置里「无线 CarPlay 网络 → 网络名称/网络密码」一致）→ 蓝牙配对 iPhone → iPhone 端确认 CarPlay；App 默认已是「车机热点（2.4GHz 推荐）」且预置 `ca` / `123456789`；
 4. 2.4GHz 带宽有限，可能降分辨率或掉帧，属正常；可把 CarPlay DPI 调低一档，或改用 H.264 软解。
 
 ## 构建
@@ -47,10 +47,10 @@
 ```bash
 # 只构建 github flavor（4.4.2 车机可用；playstore flavor 需要 API 21+，装不上）
 ./gradlew :app:assembleGithubRelease --no-daemon -x lint
-# 产物：app/build/outputs/apk/github/release/com.carplay.kitkat_1.0.0.0.apk
+# 产物：app/build/outputs/apk/github/release/com.carplay.kitkat_1.0.0.1.apk
 
 # 发布命名规则：软件版本号在前（四段式，从 1.0.0.0 起），Android 版本标识放在末尾，例如
-#   CarPlay车机版-v1.0.0.0-测试版-Android4.4.2.apk
+#   CarPlay车机版-v1.0.0.1-测试版-Android4.4.2.apk
 
 # 可选：单元测试（本机未能在 4GB 内存限制下跑完）
 ./gradlew :app:testGithubDebugUnitTest --no-daemon

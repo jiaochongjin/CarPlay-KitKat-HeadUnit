@@ -3316,6 +3316,17 @@ class SettingsFragment : Fragment() {
         ))
 
         items.add(SettingItem.SettingEntry(
+            stableId = "viewLogs",
+            nameResId = R.string.log_viewer_title,
+            value = "",
+            descriptionResId = R.string.log_viewer_entry_desc,
+            searchKeywords = "log viewer in-app ring buffer copy save carplay",
+            onClick = {
+                startActivity(Intent(requireContext(), LogViewActivity::class.java))
+            }
+        ))
+
+        items.add(SettingItem.SettingEntry(
             stableId = "exportLogs",
             nameResId = R.string.export_logs,
             value = getString(R.string.export_logs_description),

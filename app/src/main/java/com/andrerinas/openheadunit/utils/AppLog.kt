@@ -143,6 +143,15 @@ object AppLog {
     /** Snapshot of the in-memory OPENHU ring buffer, appended to exported logs. */
     fun recentLogSnapshot(): String = ringBuffer.snapshot()
 
+    /** 车机版魔改：应用内日志界面直接显示的内存环形缓冲快照（最近 2000 行）。 */
+    fun recentLogText(): String = ringBuffer.snapshot()
+
+    /** 车机版魔改：最近 [maxLines] 行纯文本（复制到剪贴板用）。 */
+    fun recentLogTail(maxLines: Int): String = ringBuffer.tail(maxLines)
+
+    /** 车机版魔改：清空内存环形缓冲（应用内日志界面「清空」按钮）。 */
+    fun clearRingBuffer() = ringBuffer.clear()
+
     fun init(settings: Settings?, context: Context? = null) {
         // Cache the level rather than resolving it per call: every call site below, and every
         // LOG_VERBOSE/LOG_DEBUG guard, used to reach SharedPreferences.getInt() through

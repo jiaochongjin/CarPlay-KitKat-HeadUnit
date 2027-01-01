@@ -44,6 +44,18 @@ class AppLogRingBufferTest {
     }
 
     @Test
+    fun `tail returns only the newest lines in order`() {
+        val buf = AppLogRingBuffer(capacity = 4)
+        for (i in 1..6) buf.record("I", "OPENHU", "m-$i", timestampMs = i * 1000L)
+        val tail = buf.tail(3)
+        assertFalse(tail.contains("m-3"))
+        assertTrue(tail.contains("m-4"))
+        assertTrue(tail.indexOf("m-4") < tail.indexOf("m-5"))
+        assertTrue(tail.indexOf("m-5") < tail.indexOf("m-6"))
+        assertEquals("", AppLogRingBuffer(capacity = 2).tail(5))
+    }
+
+    @Test
     fun `clear resets size and dropped count`() {
         val buf = AppLogRingBuffer(capacity = 2)
         buf.record("I", "OPENHU", "a", 1000L)

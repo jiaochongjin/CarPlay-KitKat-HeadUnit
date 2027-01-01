@@ -61,6 +61,19 @@ internal class AppLogRingBuffer(val capacity: Int = DEFAULT_CAPACITY) {
         sb.toString()
     }
 
+    /** The newest [maxLines] entries only, joined by newlines (for clipboard copy / preview). */
+    fun tail(maxLines: Int): String = synchronized(this) {
+        if (count == 0 || maxLines <= 0) return ""
+        val take = minOf(maxLines, count)
+        val start = if (count < capacity) count - take else (head - take + capacity) % capacity
+        val sb = StringBuilder(take * 96)
+        for (i in 0 until take) {
+            val line = entries[(start + i) % capacity] ?: continue
+            sb.append(line).append('\n')
+        }
+        sb.toString()
+    }
+
     fun clear() = synchronized(this) {
         entries.fill(null)
         head = 0

@@ -1039,19 +1039,19 @@ class Settings(private val context: Context) {
         get() = prefs.getBoolean("carplay-native-enabled", true)
         set(value) { prefs.edit().putBoolean("carplay-native-enabled", value).apply() }
 
-    /** Which network wireless CarPlay puts the iPhone on. WiFi Direct unless the user picks a named network. */
+    /** Which network wireless CarPlay puts the iPhone on. Defaults to the unit hotspot (named network). */
     var carPlayWirelessLink: CarPlayWirelessLink
         get() = CarPlayWirelessLink.byIdOrDefault(prefs.getInt("carplay-wireless-link", -1))
         set(value) { prefs.edit().putInt("carplay-wireless-link", value.id).apply() }
 
-    /** The named network's SSID; empty takes the network the unit has joined. */
+    /** The named network's SSID; empty takes the network the unit has joined. Defaults to the unit hotspot "ca". */
     var carPlayNetworkSsid: String
-        get() = prefs.getString("carplay-network-ssid", "") ?: ""
+        get() = prefs.getString("carplay-network-ssid", DEFAULT_CARPLAY_NETWORK_SSID) ?: DEFAULT_CARPLAY_NETWORK_SSID
         set(value) { prefs.edit().putString("carplay-network-ssid", value).apply() }
 
-    /** The named network's WPA2 password, sent to the iPhone over Bluetooth. Never exported. */
+    /** The named network's WPA2 password, sent to the iPhone over Bluetooth. Never exported. Defaults to the unit hotspot password. */
     var carPlayNetworkPassword: String
-        get() = prefs.getString(KEY_CARPLAY_NETWORK_PASSWORD, "") ?: ""
+        get() = prefs.getString(KEY_CARPLAY_NETWORK_PASSWORD, DEFAULT_CARPLAY_NETWORK_PASSWORD) ?: DEFAULT_CARPLAY_NETWORK_PASSWORD
         set(value) { prefs.edit().putString(KEY_CARPLAY_NETWORK_PASSWORD, value).apply() }
 
     /**
@@ -2547,6 +2547,9 @@ class Settings(private val context: Context) {
         const val KEY_ALLOW_EXTERNAL_CONFIGURATION = "allow-external-configuration"
         const val KEY_NAVIGATION_UPDATE_SHARE_PACKAGES = "navigation-update-share-packages"
         const val KEY_CARPLAY_NETWORK_PASSWORD = "carplay-network-password"
+        /** 车机版魔改：车机热点默认 SSID 与 WPA2 密码（未在设置里改过时使用）。 */
+        const val DEFAULT_CARPLAY_NETWORK_SSID = "ca"
+        const val DEFAULT_CARPLAY_NETWORK_PASSWORD = "123456789"
         const val KEY_LOG_SOURCE = "log-source"
         const val KEY_LOG_LOCATION = "log-location"
         /** Persist whether log capture should be active across restarts. */

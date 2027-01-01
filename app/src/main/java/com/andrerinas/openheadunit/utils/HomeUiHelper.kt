@@ -91,7 +91,7 @@ object HomeUiHelper {
     )
 
     private val scaledTiles = listOf(
-        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.settings_button, R.id.exit_button,
+        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.log_button, R.id.settings_button, R.id.exit_button,
         R.id.sidebar_apps_button,
         // The scroll view keeps the tiles' width, so it scales with them.
         R.id.home_bar_scroll
@@ -102,7 +102,7 @@ object HomeUiHelper {
      * the icon like the others, so it stays readable at the smallest scale too.
      */
     private val fittedTiles = listOf(
-        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.settings_button, R.id.exit_button,
+        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.log_button, R.id.settings_button, R.id.exit_button,
         R.id.sidebar_apps_button,
         R.id.home_bar_scroll
     )

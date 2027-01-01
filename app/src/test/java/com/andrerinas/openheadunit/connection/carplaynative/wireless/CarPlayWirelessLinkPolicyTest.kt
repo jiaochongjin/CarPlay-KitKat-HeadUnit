@@ -205,8 +205,8 @@ class CarPlayWirelessLinkPolicyTest {
     }
 
     @Test
-    fun `an unknown stored id falls back to WiFi Direct`() {
-        assertEquals(CarPlayWirelessLink.WIFI_DIRECT, CarPlayWirelessLink.byIdOrDefault(-1))
+    fun `an unknown stored id falls back to the named unit hotspot`() {
+        assertEquals(CarPlayWirelessLink.NAMED_NETWORK, CarPlayWirelessLink.byIdOrDefault(-1))
         assertEquals(CarPlayWirelessLink.NAMED_NETWORK, CarPlayWirelessLink.byIdOrDefault(1))
     }
 

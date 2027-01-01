@@ -275,6 +275,11 @@
             android:windowSoftInputMode="stateHidden|adjustResize"
             android:theme="@style/AppTheme" />
 
+        <activity
+            android:name=".main.LogViewActivity"
+            android:label="@string/log_viewer_title"
+            android:theme="@style/AppTheme" />
+
         <!--
             taskAffinity/excludeFromRecents: the first-run wizard lives in a task of its own. The
             main screen is singleTask, so any Home intent (picking this app as home from the

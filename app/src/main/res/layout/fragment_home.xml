@@ -80,6 +80,17 @@
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/log_button"
+                    style="@style/HomeTile">
+                    <ImageView
+                        style="@style/HomeTileIcon"
+                        app:srcCompat="@drawable/ic_sym_bug_report" />
+                    <com.andrerinas.openheadunit.view.WordFitTextView
+                        style="@style/HomeTileLabel.Wrap"
+                        android:text="@string/log_viewer_title" />
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/settings_button"
                     style="@style/HomeTile">
                     <ImageView

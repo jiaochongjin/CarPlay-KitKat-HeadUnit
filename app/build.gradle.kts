@@ -97,11 +97,10 @@ android {
         applicationId = "com.carplay.kitkat"
         minSdk = 16
         targetSdk = 36
-        // 4.4.3：修复真机首测反馈（无线 CarPlay 无声 / 音量键暂停音乐 / 界面卡顿）
         // 版本号从 1.0.0.0 起（四段式）；versionCode 保持单调递增，高于上一测试版 4.4.2(442) 以便覆盖安装。
-        // 本版修复真机首测反馈：无线 CarPlay 无声 / 音量键暂停音乐 / 界面卡顿。
-        versionCode = 443
-        versionName = "1.0.0.0"
+        // 1.0.0.1：默认无线链路改为车机热点（NAMED_NETWORK），默认热点名称 ca / 密码 123456789。
+        versionCode = 444
+        versionName = "1.0.0.1"
         setProperty("archivesBaseName", "${applicationId}_${versionName}")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         multiDexEnabled = true

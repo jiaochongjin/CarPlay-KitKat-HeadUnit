@@ -1,6 +1,12 @@
 # Changelog
 
-### 1.0.0.0-test · 测试版 — CarPlay 车机版（Android 4.4.2）
+### 1.0.0.1-test · 测试版 — CarPlay 车机版（Android 4.4.2）
+- 默认无线链路由 Wi-Fi Direct 改为车机热点（`CarPlayWirelessLink.DEFAULT = NAMED_NETWORK`），适配 Wi-Fi Direct 不可用的原车机
+- 车机热点默认 SSID 预置为 `ca`、默认 WPA2 密码预置为 `123456789`（`Settings.carPlayNetworkSsid` / `Settings.carPlayNetworkPassword` 缺省值，设置页可修改；已保存过配置的机器以已存值为准）
+- 新增应用内「日志」界面（`LogViewActivity`）：首页左侧栏新增「日志」按钮、设置 → 调试新增「日志」入口；直接显示 `AppLog` 内存环形缓冲（最近 2000 行），每秒自动刷新并滚动到最新，支持复制（最近 600 行）、保存为文本文件（应用外部目录 `Android/data/com.carplay.kitkat/files/logs/`，Android 4.4.2 无需存储权限）、清空、返回，解决原「导出日志」在原车机上失败无法取日志的问题
+- `AppLog` / `AppLogRingBuffer` 新增 `recentLogText()`、`recentLogTail(lines)`、`clearRingBuffer()` 与对应单测；版本号 `1.0.0.1`（versionCode 444）
+
+### 1.0.0.0-test · 测试版 — CarPlay 车机版（Android 4.4.2） · 测试版 — CarPlay 车机版（Android 4.4.2）
 - 修复无线 CarPlay 连上后无声：`InfoPlist.audioFormats` 的无线分支不再把 type 100/101 流声明为 AAC-ELD（`AirPlayAudioRouting` 不解该编码，包被直接丢弃），改为与有线一致的 LPCM 表 + type 102 media AAC-LC（与 DiPlay 实现的 offer 一致）；同步更新 `InfoPlistTest`
 - 修复 CarPlay 界面卡顿：默认帧率上限 `Settings.fpsLimit` 与 `CarPlayNativeOptions.DEFAULT_FPS` 由 60 降为 30
 - 修复按车机音量加减会暂停音乐：`CarPlayNativeActivity.dispatchKeyEvent` 显式拦截 VOLUME_UP / VOLUME_DOWN / VOLUME_MUTE，直接调整媒体音频流音量（`Settings.mediaAudioStream`）并消耗事件，不再落入系统默认分发链
