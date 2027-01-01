@@ -16,8 +16,8 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
 +        // 1.0.0.1：默认无线链路改为车机热点（NAMED_NETWORK），默认热点名称 ca / 密码 123456789。
 +        // 1.0.0.2：修复二次连接失败（内置离线身份自检/自愈、无线音频延迟表补全、重装后蓝牙 MAC 保持稳定）。
 +        // 1.0.0.3：车机在 iPhone CarPlay 中显示的名称不再写死 Open Headunit，跟随「显示名称」设置，默认应用名 CarPlay 车机版。
-+        versionCode = 446
-+        versionName = "1.0.0.3"
++        versionCode = 447
++        versionName = "1.0.0.4"
          setProperty("archivesBaseName", "${applicationId}_${versionName}")
          testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
          multiDexEnabled = true
@@ -488,6 +488,125 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          primaryAction?.setOnClickListener { onPrimaryActionClicked() }
          primaryCancel?.setOnClickListener { onPrimaryCancelClicked() }
          favoriteSlots.forEachIndexed { slot, slotView ->
+diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/main/LogViewActivity.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/LogViewActivity.kt
+--- a/app/src/main/java/com/andrerinas/openheadunit/main/LogViewActivity.kt
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/LogViewActivity.kt
+@@ -0,0 +1,115 @@
++package com.andrerinas.openheadunit.main
++
++import android.content.ClipData
++import android.content.ClipboardManager
++import android.content.Context
++import android.os.Bundle
++import android.os.Handler
++import android.os.Looper
++import android.view.View
++import android.widget.Button
++import android.widget.ScrollView
++import android.widget.TextView
++import android.widget.Toast
++import com.andrerinas.openheadunit.R
++import com.andrerinas.openheadunit.app.BaseActivity
++import com.andrerinas.openheadunit.utils.AppLog
++import java.io.File
++import java.io.FileOutputStream
++import java.text.SimpleDateFormat
++import java.util.Date
++import java.util.Locale
++
++/**
++ * 车机版魔改：应用内日志界面。
++ *
++ * 直接显示 [AppLog] 的内存环形缓冲（最近 2000 行），每秒自动刷新并滚动到最新一行；支持复制到剪贴板、
++ * 保存为文本文件（应用外部目录，Android 4.4.2 无需存储权限）、清空。不依赖 logcat、分享面板或文件管理器，
++ * 便于原车机上直接查看/带出日志排查问题。
++ */
++class LogViewActivity : BaseActivity() {
++
++    private lateinit var textView: TextView
++    private lateinit var statusView: TextView
++    private lateinit var scrollView: ScrollView
++    private val handler = Handler(Looper.getMainLooper())
++    private var lastShown: String? = null
++
++    private val refreshTask = object : Runnable {
++        override fun run() {
++            render(force = false)
++            handler.postDelayed(this, REFRESH_INTERVAL_MS)
++        }
++    }
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++        setContentView(R.layout.activity_log_view)
++        textView = findViewById(R.id.log_text)
++        statusView = findViewById(R.id.log_status)
++        scrollView = findViewById(R.id.log_scroll)
++        findViewById<Button>(R.id.log_refresh).setOnClickListener { render(force = true) }
++        findViewById<Button>(R.id.log_close).setOnClickListener { finish() }
++        findViewById<Button>(R.id.log_copy).setOnClickListener { copyLogs() }
++        findViewById<Button>(R.id.log_save).setOnClickListener { saveLogs() }
++        findViewById<Button>(R.id.log_clear).setOnClickListener {
++            AppLog.clearRingBuffer()
++            AppLog.i("LogViewActivity: ring buffer cleared by user")
++            render(force = true)
++            Toast.makeText(this, R.string.log_viewer_cleared, Toast.LENGTH_SHORT).show()
++        }
++        render(force = true)
++    }
++
++    override fun onResume() {
++        super.onResume()
++        handler.removeCallbacks(refreshTask)
++        handler.post(refreshTask)
++    }
++
++    override fun onPause() {
++        super.onPause()
++        handler.removeCallbacks(refreshTask)
++    }
++
++    private fun render(force: Boolean) {
++        val snapshot = AppLog.recentLogText()
++        if (!force && snapshot == lastShown) return
++        lastShown = snapshot
++        textView.text = snapshot
++        val lines = snapshot.count { it == '\n' } + 1
++        statusView.text = getString(R.string.log_viewer_status, lines)
++        scrollView.post { scrollView.fullScroll(View.FOCUS_DOWN) }
++    }
++
++    private fun copyLogs() {
++        val text = AppLog.recentLogTail(COPY_LINES).ifEmpty { AppLog.recentLogText() }
++        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
++        if (clipboard == null) {
++            Toast.makeText(this, R.string.log_viewer_copy_failed, Toast.LENGTH_SHORT).show()
++            return
++        }
++        clipboard.setPrimaryClip(ClipData.newPlainText("CarPlay log", text))
++        Toast.makeText(this, R.string.log_viewer_copied, Toast.LENGTH_SHORT).show()
++    }
++
++    private fun saveLogs() {
++        val dir = getExternalFilesDir("logs") ?: File(filesDir, "logs")
++        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
++        val file = File(dir, "carplay-log-$stamp.txt")
++        try {
++            if (!file.parentFile.exists()) file.parentFile.mkdirs()
++            FileOutputStream(file).use { out ->
++                out.write(AppLog.recentLogText().toByteArray(Charsets.UTF_8))
++            }
++            Toast.makeText(this, getString(R.string.log_viewer_saved, file.absolutePath), Toast.LENGTH_LONG).show()
++        } catch (e: Exception) {
++            Toast.makeText(this, getString(R.string.log_viewer_save_failed, e.message ?: e.javaClass.simpleName), Toast.LENGTH_LONG).show()
++        }
++    }
++
++    companion object {
++        private const val REFRESH_INTERVAL_MS = 1000L
++        private const val COPY_LINES = 600
++    }
++}
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt
@@ -575,15 +694,17 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt
-@@ -13,6 +13,7 @@
- import android.location.Location
- import android.media.AudioManager
- import android.os.Build
-+import com.andrerinas.openheadunit.R
- import com.andrerinas.openheadunit.aap.DimPolicy
- import com.andrerinas.openheadunit.input.InputAction
- import com.andrerinas.openheadunit.input.InputActionCodec
-@@ -1029,29 +1030,29 @@
+@@ -61,6 +61,9 @@
+ import com.andrerinas.openheadunit.connection.wifi.WifiLauncherMode
+ import com.andrerinas.openheadunit.connection.wifi.HeadunitServerNetwork
+ 
++/** Default name reported to CarPlay / Android Auto until the user changes it. */
++const val DEFAULT_VEHICLE_DISPLAY_NAME = "长安 锐程CC"
++
+ class Settings(private val context: Context) {
+ 
+     private val _prefs: SharedPreferences? by lazy {
+@@ -1029,29 +1032,29 @@
          get() = prefs.getBoolean("keep-dummy-vpn-during-session", false)
          set(value) { prefs.edit().putBoolean("keep-dummy-vpn-during-session", value).apply() }
  
@@ -622,16 +743,16 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          set(value) { prefs.edit().putString(KEY_CARPLAY_NETWORK_PASSWORD, value).apply() }
  
      /**
-@@ -1416,7 +1417,7 @@
+@@ -1416,7 +1419,7 @@
          // Cosmetic: the phone shows this in its connection history and on the Android Auto
          // welcome screen. It is not the reported manufacturer, which stays "Google" unless
          // the user picks a real car brand — see the car step in OnboardingActivity.
 -        get() = prefs.getString("vehicle-display-name", "Open Headunit")!!
-+        get() = prefs.getString("vehicle-display-name", null)?.takeIf { it.isNotBlank() } ?: context.getString(R.string.app_name)
++        get() = prefs.getString("vehicle-display-name", null)?.takeIf { it.isNotBlank() } ?: DEFAULT_VEHICLE_DISPLAY_NAME
          set(value) { prefs.edit().putString("vehicle-display-name", value).apply() }
  
      var vehicleMake: String
-@@ -1501,8 +1502,10 @@
+@@ -1501,8 +1504,10 @@
          get() = prefs.getBoolean("gal-compatibility-mode", false)
          set(value) { prefs.edit().putBoolean("gal-compatibility-mode", value).apply() }
  
@@ -643,7 +764,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          set(value) { prefs.edit().putInt("fps-limit", value).apply() }
  
      /**
-@@ -1710,8 +1713,8 @@
+@@ -1710,8 +1715,8 @@
  
      /**
       * Which projection platform(s) the user uses. Drives which settings, wizard steps, and
@@ -654,7 +775,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
       */
      enum class ProjectionPlatform(val key: String) {
          ANDROID_AUTO("android_auto"),
-@@ -1730,13 +1733,9 @@
+@@ -1730,13 +1735,9 @@
          get() {
              val stored = ProjectionPlatform.fromKey(prefs.getString("projection-platform", null))
              if (stored != null) return stored
@@ -671,7 +792,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          }
          set(value) {
              prefs.edit().putString("projection-platform", value.key).apply()
-@@ -1979,11 +1978,11 @@
+@@ -1979,11 +1980,11 @@
          set(value) { prefs.edit().putInt("auto-connect-delay-seconds", value).apply() }
  
      var autoStartOnUsb: Boolean
@@ -685,7 +806,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          set(value) { prefs.edit().putBoolean("auto-start-on-boot", value).apply() }
  
      /** With [autoStartOnBoot], start only the service and leave the screen to the phone connecting. */
-@@ -2549,6 +2548,9 @@
+@@ -2549,6 +2550,9 @@
          const val KEY_ALLOW_EXTERNAL_CONFIGURATION = "allow-external-configuration"
          const val KEY_NAVIGATION_UPDATE_SHARE_PACKAGES = "navigation-update-share-packages"
          const val KEY_CARPLAY_NETWORK_PASSWORD = "carplay-network-password"
@@ -695,7 +816,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          const val KEY_LOG_SOURCE = "log-source"
          const val KEY_LOG_LOCATION = "log-location"
          /** Persist whether log capture should be active across restarts. */
-@@ -2617,7 +2619,7 @@
+@@ -2617,7 +2621,7 @@
              } else {
                  context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
              }
@@ -704,7 +825,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          }
  
          /**
-@@ -2764,7 +2766,7 @@
+@@ -2764,7 +2768,7 @@
              } else {
                  context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
              }
@@ -713,6 +834,114 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          }
  
          fun syncAutoStartOnUsbToDeviceStorage(context: Context, enabled: Boolean) {
+diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/res/layout/activity_log_view.xml carplay-442/app/src/main/res/layout/activity_log_view.xml
+--- a/app/src/main/res/layout/activity_log_view.xml
++++ carplay-442/app/src/main/res/layout/activity_log_view.xml
+@@ -0,0 +1,104 @@
++<?xml version="1.0" encoding="utf-8"?>
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="match_parent"
++    android:orientation="vertical"
++    android:fitsSystemWindows="true"
++    android:background="#101418"
++    android:padding="10dp">
++
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:orientation="horizontal"
++        android:gravity="center_vertical">
++
++        <TextView
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:text="@string/log_viewer_title"
++            android:textColor="#FFFFFF"
++            android:textSize="20sp"
++            android:textStyle="bold" />
++
++        <Button
++            android:id="@+id/log_refresh"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:minWidth="0dp"
++            android:paddingLeft="10dp"
++            android:paddingRight="10dp"
++            android:text="@string/log_viewer_refresh"
++            android:textSize="13sp" />
++
++        <Button
++            android:id="@+id/log_copy"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:minWidth="0dp"
++            android:paddingLeft="10dp"
++            android:paddingRight="10dp"
++            android:text="@string/log_viewer_copy"
++            android:textSize="13sp" />
++
++        <Button
++            android:id="@+id/log_save"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:minWidth="0dp"
++            android:paddingLeft="10dp"
++            android:paddingRight="10dp"
++            android:text="@string/log_viewer_save"
++            android:textSize="13sp" />
++
++        <Button
++            android:id="@+id/log_clear"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:minWidth="0dp"
++            android:paddingLeft="10dp"
++            android:paddingRight="10dp"
++            android:text="@string/log_viewer_clear"
++            android:textSize="13sp" />
++
++        <Button
++            android:id="@+id/log_close"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:minWidth="0dp"
++            android:paddingLeft="10dp"
++            android:paddingRight="10dp"
++            android:text="@string/log_viewer_close"
++            android:textSize="13sp" />
++    </LinearLayout>
++
++    <TextView
++        android:id="@+id/log_status"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="2dp"
++        android:layout_marginBottom="6dp"
++        android:textColor="#9AA5B1"
++        android:textSize="12sp" />
++
++    <ScrollView
++        android:id="@+id/log_scroll"
++        android:layout_width="match_parent"
++        android:layout_height="0dp"
++        android:layout_weight="1"
++        android:background="#0B0F13"
++        android:padding="6dp"
++        android:scrollbars="vertical">
++
++        <TextView
++            android:id="@+id/log_text"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:fontFamily="monospace"
++            android:textColor="#D8DEE9"
++            android:textSize="11sp"
++            android:lineSpacingExtra="1dp"
++            android:textIsSelectable="true" />
++    </ScrollView>
++</LinearLayout>
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/res/layout/fragment_home.xml carplay-442/app/src/main/res/layout/fragment_home.xml
 --- a/app/src/main/res/layout/fragment_home.xml
 +++ carplay-442/app/src/main/res/layout/fragment_home.xml
@@ -758,7 +987,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      <string name="vehicle_display_name_label">显示名称</string>
      <string name="vehicle_display_name_description">在手机上显示的车辆名称。</string>
 -    <string name="vehicle_display_name_help">这辆车的名称。应用每次连接时都会把它发送给 Android Auto，手机会显示它。更改会在下次连接时生效。</string>
-+    <string name="vehicle_display_name_help">这辆车的名称。默认使用应用名称「CarPlay 车机版」。应用每次连接时都会把它发送给 CarPlay / Android Auto，手机会显示它；更改会在下次连接时生效。</string>
++    <string name="vehicle_display_name_help">这辆车的名称。默认「长安 锐程CC」。应用每次连接时都会把它发送给 CarPlay / Android Auto，手机会显示它；更改会在下次连接时生效。</string>
      <string name="vehicle_make_label">制造商</string>
      <string name="vehicle_make_description">车辆制造商（例如 Honda、Toyota）。</string>
      <string name="vehicle_make_help">应用发送给 Android Auto 的汽车制造商。真实的汽车品牌会在 Android Auto 的退出按钮上显示该品牌的徽标，但这样 Android Auto 就不再列出从 Play 商店之外安装的应用。改回“Google”即可重新列出这些应用。更改会在下次连接时生效。</string>
@@ -876,7 +1105,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      <string name="vehicle_display_name_label">Display name</string>
      <string name="vehicle_display_name_description">Name shown on your phone for this vehicle.</string>
 -    <string name="vehicle_display_name_help">The name of this car. The app sends it to Android Auto at each connection, and the phone shows it. A change applies at the next connection.</string>
-+    <string name="vehicle_display_name_help">The name of this car. Defaults to the app name. The app sends it to CarPlay and Android Auto at each connection, and the phone shows it. A change applies at the next connection.</string>
++    <string name="vehicle_display_name_help">The name of this car. Defaults to “长安 锐程CC”. The app sends it to CarPlay and Android Auto at each connection, and the phone shows it. A change applies at the next connection.</string>
      <string name="vehicle_make_label">Make</string>
      <string name="vehicle_make_description">Vehicle manufacturer (e.g. Honda, Toyota).</string>
      <string name="vehicle_make_help">The car maker that the app sends to Android Auto. A real car brand shows that brand\'s logo on the Android Auto exit button, but Android Auto then stops listing apps installed from outside the Play Store. Set it back to \"Google\" to get those apps listed again. A change applies at the next connection.</string>

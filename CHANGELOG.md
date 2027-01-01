@@ -1,5 +1,10 @@
 # Changelog
 
+### 1.0.0.4-test · 测试版 — CarPlay 车机版（Android 4.4.2）
+- 车机在 iPhone 上的默认显示名称由应用名改为「长安 锐程CC」（`DEFAULT_VEHICLE_DISPLAY_NAME`，`Settings.vehicleDisplayName` 未设置时的缺省值）；仍可在 设置 → 车辆信息 → 显示名称 修改，下次连接生效
+- 设置页帮助文案同步说明默认值为「长安 锐程CC」
+- 版本号 `1.0.0.4`（versionCode 447），可直接覆盖 1.0.0.3（446）
+
 ### 1.0.0.3-test · 测试版 — CarPlay 车机版（Android 4.4.2）
 - 车机在 iPhone 上显示的名称不再写死为 `Open Headunit`：原生 CarPlay（有线/无线）上报的配件名与厂商名改为读取 设置 → 车辆信息 → 显示名称（`Settings.vehicleDisplayName`），每次连接时读取，改完下次连接生效；未设置过时默认使用应用名称（中文界面为「CarPlay 车机版」）
 - 显示名称设置的缺省值由 `Open Headunit` 改为应用名，并更新设置页帮助文案（说明同时用于 CarPlay 与 Android Auto）

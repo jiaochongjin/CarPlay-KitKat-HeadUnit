@@ -1495,7 +1495,7 @@
     <string name="category_head_unit">Head Unit</string>
     <string name="vehicle_display_name_label">Display name</string>
     <string name="vehicle_display_name_description">Name shown on your phone for this vehicle.</string>
-    <string name="vehicle_display_name_help">The name of this car. Defaults to the app name. The app sends it to CarPlay and Android Auto at each connection, and the phone shows it. A change applies at the next connection.</string>
+    <string name="vehicle_display_name_help">The name of this car. Defaults to “长安 锐程CC”. The app sends it to CarPlay and Android Auto at each connection, and the phone shows it. A change applies at the next connection.</string>
     <string name="vehicle_make_label">Make</string>
     <string name="vehicle_make_description">Vehicle manufacturer (e.g. Honda, Toyota).</string>
     <string name="vehicle_make_help">The car maker that the app sends to Android Auto. A real car brand shows that brand\'s logo on the Android Auto exit button, but Android Auto then stops listing apps installed from outside the Play Store. Set it back to \"Google\" to get those apps listed again. A change applies at the next connection.</string>
