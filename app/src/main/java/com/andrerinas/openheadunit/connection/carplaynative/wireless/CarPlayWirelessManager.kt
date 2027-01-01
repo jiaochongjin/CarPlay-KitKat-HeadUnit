@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Looper
 import android.os.SystemClock
 import com.andrerinas.openheadunit.BuildConfig
+import com.andrerinas.openheadunit.R
 import com.andrerinas.openheadunit.connection.carplaybox.BoxAudioSink
 import com.andrerinas.openheadunit.connection.carplaybox.BoxVideoSink
 import com.andrerinas.openheadunit.connection.carplaynative.BoxGate
@@ -135,6 +136,8 @@ class CarPlayWirelessManager(
     @Volatile private var targetPhoneMac: String? = null
     @Volatile private var targetPhoneUntilMs: Long = 0L
     @Volatile private var activeConfig: LinkConfig = LinkConfig(CarPlayWirelessLink.DEFAULT, "", "")
+    /** Second line under the home card's step: the network in use once known. */
+    @Volatile private var progressNetworkDetail: String? = null
 
     /** Set by a user exit, cleared by the next [start]: a WiFi join must not bring back what the user closed. */
     @Volatile var stoppedByUser: Boolean = false
@@ -229,11 +232,40 @@ class CarPlayWirelessManager(
         return true
     }
 
+    private fun networkLine(wifi: WifiNetworkInfo): String =
+        appContext.getString(R.string.cp_wireless_detail_network, wifi.ssid, wifi.ipv4.hostAddress, wifi.channel)
+
+    private fun linkLine(config: LinkConfig): String = when (config.link) {
+        CarPlayWirelessLink.WIFI_DIRECT -> appContext.getString(R.string.cp_wireless_detail_wifi_direct)
+        CarPlayWirelessLink.NAMED_NETWORK ->
+            if (config.ssid.isNotBlank()) appContext.getString(R.string.cp_wireless_detail_hotspot, config.ssid)
+            else appContext.getString(R.string.cp_wireless_stage_network)
+    }
+
+    private fun failProgress(detail: String) {
+        AppLog.w("CarPlayWireless: step failed: $detail")
+        CarPlayWirelessProgressTracker.set(CarPlayWirelessStage.FAILED, detail)
+    }
+
+    /** The Bluetooth control link went away without a stop: say so on the card unless CarPlay is already up. */
+    private fun bluetoothDropped(reason: String) {
+        if (isLive || aaSessionLive()) return
+        // Keep a more specific failure (MFi rejected, identification rejected) on screen.
+        if (CarPlayWirelessProgressTracker.progress.value?.stage == CarPlayWirelessStage.FAILED) return
+        failProgress(appContext.getString(R.string.cp_wireless_fail_bluetooth, reason))
+    }
+
+    private fun waitingProgress(detail: String?) {
+        progressNetworkDetail = detail
+        CarPlayWirelessProgressTracker.set(CarPlayWirelessStage.WAITING_FOR_PHONE, detail)
+    }
+
     fun start(): Boolean {
         if (!running.compareAndSet(false, true)) {
             if (!isLive && !aaSessionLive()) nudgeReconnect()
             return true
         }
+        CarPlayWirelessProgressTracker.set(CarPlayWirelessStage.STARTING)
         signerRevision = CarPlaySigners.revision.get()
         var signer = CarPlaySigners.create(appContext, base64)
         if (signer == null) {
@@ -250,6 +282,7 @@ class CarPlayWirelessManager(
         if (signer == null) {
             AppLog.w("CarPlayWireless: not started (no MFi signer is set up, even after restoring the bundled identity)")
             running.set(false)
+            failProgress(appContext.getString(R.string.cp_wireless_fail_no_signer))
             return false
         }
         stoppedByUser = false
@@ -257,6 +290,8 @@ class CarPlayWirelessManager(
         val config = link()
         AppLog.i("CarPlayWireless: starting link=${config.link} ssid='${config.ssid}'")
         activeConfig = config
+        progressNetworkDetail = null
+        CarPlayWirelessProgressTracker.set(CarPlayWirelessStage.NETWORK, linkLine(config))
         val wifi = if (config.link == CarPlayWirelessLink.WIFI_DIRECT) {
             startLocalHotspotIfSupported()
             waitForWifiNetwork().also { if (it == null) stopLocalHotspot() }
@@ -270,6 +305,7 @@ class CarPlayWirelessManager(
         if (wifi == null) {
             AppLog.w("CarPlayWireless: not started (no active Wi-Fi/AP IPv4 address, link ${config.link})")
             running.set(false)
+            failProgress(appContext.getString(R.string.cp_wireless_fail_no_network))
             return false
         }
         val (btMacBytes, hasRealBtMac) = resolveBluetoothMac()
@@ -310,6 +346,10 @@ class CarPlayWirelessManager(
                 bindAddress = wifi.ipv4,
                 onPhoneService = { svc ->
                     AppLog.i("CarPlayWireless: discovered iPhone mDNS service ${svc.instanceName} at ${svc.address.hostAddress}:${svc.port}")
+                    val base = progressNetworkDetail
+                    val detail = if (base != null) appContext.getString(R.string.cp_wireless_detail_iphone, base, svc.address.hostAddress)
+                    else appContext.getString(R.string.cp_wireless_detail_iphone_only, svc.address.hostAddress)
+                    CarPlayWirelessProgressTracker.advance(CarPlayWirelessStage.PHONE_ON_NETWORK, detail)
                 },
             )
             responder.start()
@@ -332,10 +372,12 @@ class CarPlayWirelessManager(
                 AppLog.w("CarPlayWireless: no Bluetooth adapter available; mDNS/AirPlay only")
             }
             CarPlayStatusTracker.setListening(true)
+            waitingProgress(networkLine(wifi))
             true
         } catch (e: Exception) {
             AppLog.e("CarPlayWireless: start failed (${e.javaClass.simpleName}: ${e.message})", e)
             stopAll()
+            failProgress(appContext.getString(R.string.cp_wireless_fail_start, e.message ?: e.javaClass.simpleName))
             false
         }
     }
@@ -374,6 +416,7 @@ class CarPlayWirelessManager(
             phaseFlow.value = Phase.Idle
             endsFlow.value = endsFlow.value + 1
             mdns?.resetDiscovery()
+            if (running.get()) waitingProgress(progressNetworkDetail)
         }
         CarPlayStatusTracker.setLive(false)
         if (reason == CarPlayNativeManager.USER_EXIT) {
@@ -401,6 +444,8 @@ class CarPlayWirelessManager(
         server = null
         stopLocalHotspot()
         releaseMulticastLock()
+        progressNetworkDetail = null
+        CarPlayWirelessProgressTracker.clear()
     }
 
     /** Clears any stale BT iAP2 handoff and refreshes mDNS discovery so an idle iPhone reconnects. */
@@ -442,9 +487,17 @@ class CarPlayWirelessManager(
         }
         if (wifi == null) {
             AppLog.w("CarPlayWireless: BT iAP2 from ${device.address} dropped (no active Wi-Fi)")
+            failProgress(appContext.getString(R.string.cp_wireless_fail_no_network))
             runCatching { stream.close() }
             return
         }
+        val phoneLabel = runCatching { device.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: "iPhone"
+        val line = networkLine(wifi)
+        progressNetworkDetail = line
+        CarPlayWirelessProgressTracker.set(
+            CarPlayWirelessStage.BLUETOOTH,
+            appContext.getString(R.string.cp_wireless_detail_phone, phoneLabel, line),
+        )
         val runner = WirelessIap2Runner(
             stream = stream,
             signers = signer,
@@ -457,6 +510,12 @@ class CarPlayWirelessManager(
             airPlayPort = airPlayPort,
             wifi = wifi,
             clock = clock,
+            onAuthenticated = { CarPlayWirelessProgressTracker.advance(CarPlayWirelessStage.AUTHENTICATED) },
+            onWifiSent = { CarPlayWirelessProgressTracker.advance(CarPlayWirelessStage.WIFI_SENT) },
+            onFailMfi = { message -> failProgress(appContext.getString(R.string.cp_wireless_fail_mfi, message)) },
+            onFailAuth = { failProgress(appContext.getString(R.string.cp_wireless_fail_auth)) },
+            onFailIdent = { failProgress(appContext.getString(R.string.cp_wireless_fail_ident)) },
+            onBluetoothDropped = { reason -> bluetoothDropped(reason) },
         )
         activeIap2Runner = runner
         runner.start()
@@ -487,6 +546,7 @@ class CarPlayWirelessManager(
 
         override fun onControlConnection(peer: String) {
             AppLog.i("CarPlayWireless: AirPlay control connection from $peer")
+            CarPlayWirelessProgressTracker.advance(CarPlayWirelessStage.AIRPLAY, progressNetworkDetail)
             onRaiseScreen()
         }
 
@@ -496,6 +556,7 @@ class CarPlayWirelessManager(
 
         override fun onStreaming() {
             AppLog.i("CarPlayWireless: streaming live!")
+            CarPlayWirelessProgressTracker.set(CarPlayWirelessStage.STREAMING, progressNetworkDetail)
             phaseFlow.value = Phase.Streaming
         }
 
@@ -857,6 +918,13 @@ class CarPlayWirelessManager(
         private val airPlayPort: Int,
         private val wifi: WifiNetworkInfo,
         private val clock: () -> Long,
+        /** Reported to the outer manager, which holds the app context for the step strings. */
+        private val onAuthenticated: () -> Unit = {},
+        private val onWifiSent: () -> Unit = {},
+        private val onFailMfi: (String) -> Unit = {},
+        private val onFailAuth: () -> Unit = {},
+        private val onFailIdent: () -> Unit = {},
+        private val onBluetoothDropped: (String) -> Unit = {},
     ) {
         private val link = Iap2Link()
         private val framer = Iap2Csm.Framer()
@@ -898,9 +966,15 @@ class CarPlayWirelessManager(
                     flush()
                 }
             } catch (e: IOException) {
-                if (!stopped.get()) AppLog.w("CarPlayWireless: BT iAP2 ended (${e.message})")
+                if (!stopped.get()) {
+                    AppLog.w("CarPlayWireless: BT iAP2 ended (${e.message})")
+                    onBluetoothDropped(e.message ?: "eof")
+                }
             } catch (e: RuntimeException) {
-                if (!stopped.get()) AppLog.w("CarPlayWireless: BT iAP2 failed (${e.javaClass.simpleName}: ${e.message})")
+                if (!stopped.get()) {
+                    AppLog.w("CarPlayWireless: BT iAP2 failed (${e.javaClass.simpleName}: ${e.message})")
+                    onBluetoothDropped(e.message ?: e.javaClass.simpleName)
+                }
             } finally {
                 runCatching { stream.close() }
             }
@@ -920,7 +994,9 @@ class CarPlayWirelessManager(
                     }
                     is Iap2Link.Event.FileTransfer -> Unit
                     is Iap2Link.Event.Dead -> {
-                        AppLog.i("CarPlayWireless: BT iAP2 link closed (${event.error?.text ?: "eof"})")
+                        val reason = event.error?.text ?: "eof"
+                        AppLog.i("CarPlayWireless: BT iAP2 link closed ($reason)")
+                        if (!stopped.get()) onBluetoothDropped(reason)
                         stop()
                         return
                     }
@@ -933,6 +1009,7 @@ class CarPlayWirelessManager(
                 Iap2Messages.REQUEST_CERTIFICATE -> {
                     val cert = try { signers.identity().also { signer = it }.certificate() } catch (e: SignerException) {
                         AppLog.w("CarPlayWireless: MFi cert failed (${e.message})")
+                        onFailMfi(e.message ?: e.javaClass.simpleName)
                         stop()
                         return
                     }
@@ -944,14 +1021,19 @@ class CarPlayWirelessManager(
                         (signer ?: throw SignerException("no certificate was read")).sign(challenge)
                     } catch (e: SignerException) {
                         AppLog.w("CarPlayWireless: MFi sign failed (${e.message})")
+                        onFailMfi(e.message ?: e.javaClass.simpleName)
                         stop()
                         return
                     }
                     sendFrame(Iap2Messages.response(sig))
                 }
-                Iap2Messages.AUTHENTICATION_SUCCEEDED -> AppLog.i("CarPlayWireless: BT iAP2 authentication succeeded")
+                Iap2Messages.AUTHENTICATION_SUCCEEDED -> {
+                    AppLog.i("CarPlayWireless: BT iAP2 authentication succeeded")
+                    onAuthenticated()
+                }
                 Iap2Messages.AUTHENTICATION_FAILED -> {
                     AppLog.w("CarPlayWireless: BT iAP2 authentication failed")
+                    onFailAuth()
                     stop()
                 }
                 Iap2Messages.START_IDENTIFICATION -> sendFrame(buildWirelessIdentification())
@@ -965,6 +1047,7 @@ class CarPlayWirelessManager(
                         sendFrame(buildWirelessIdentification())
                     } else {
                         AppLog.w("CarPlayWireless: BT iAP2 identification rejected")
+                        onFailIdent()
                     }
                 }
                 Iap2Messages.REQUEST_WIFI_INFORMATION -> sendWifiInformation()
@@ -1028,7 +1111,9 @@ class CarPlayWirelessManager(
         private fun sendWifiInformation() {
             AppLog.i("CarPlayWireless: sending WiFiInformation (ssid='${wifi.ssid}', ch=${wifi.channel})")
             sendFrame(Iap2Messages.wifiInformation(wifi.ssid, wifi.passphrase, wifi.channel))
+            onWifiSent()
         }
+
 
         private var lastStartSentMs = 0L
 

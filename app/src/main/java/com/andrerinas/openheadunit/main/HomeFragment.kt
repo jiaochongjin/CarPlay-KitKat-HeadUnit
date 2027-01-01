@@ -38,6 +38,7 @@ import androidx.navigation.fragment.findNavController
 import android.os.Build
 import android.bluetooth.BluetoothDevice
 import android.os.CountDownTimer
+import com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessProgressTracker
 import com.andrerinas.openheadunit.connection.wifi.direct.WifiBandCapability
 import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.DriverCandidatePolicy
 import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.WakeBackoffs
@@ -321,6 +322,13 @@ class HomeFragment : Fragment() {
             }
         }
 
+        // Wireless CarPlay reports each bring-up step (Bluetooth, MFi, Wi-Fi info, AirPlay) on the card.
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                CarPlayWirelessProgressTracker.progress.collect { renderHome() }
+            }
+        }
+
         mainViewModel.usbDevices.observe(viewLifecycleOwner) { renderHome() }
         mainViewModel.homePressed.observe(viewLifecycleOwner) { showFirstPage(animate = isResumed) }
 
@@ -564,7 +572,8 @@ class HomeFragment : Fragment() {
         HomeUiHelper.applyBar(ctx, root, appSettings, barConnections, palette, decision.tiles)
         HomeUiHelper.applyPrimaryCard(
             ctx, root, appSettings, decision, usbPhone?.let { phoneName(it) }, reconnectSecondsLeft, palette,
-            networkLine = ConnectionStageTracker.network.value?.let { networkText(it) }
+            networkLine = ConnectionStageTracker.network.value?.let { networkText(it) },
+            carPlayProgress = CarPlayWirelessProgressTracker.progress.value
         )
         HomeUiHelper.fitDriverBar(root, appSettings.homeButtonScalePercent)
         val waiting = homeWifiStatus?.isWaitingForHotspot == true

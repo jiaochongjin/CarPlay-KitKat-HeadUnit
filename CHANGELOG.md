@@ -1,5 +1,11 @@
 # Changelog
 
+### 1.0.0.5-test · 测试版 — CarPlay 车机版（Android 4.4.2）
+- 首页无线 CarPlay 卡片新增连接进度显示：监听启动后，卡片副标题随连接阶段实时变化——正在启动无线 CarPlay → 正在准备 Wi-Fi 网络（显示车机热点名）→ 等待 iPhone 连接蓝牙 → iPhone 蓝牙已连接，正在认证 MFi → MFi 认证通过，正在交换识别信息 → 已发送 Wi-Fi 信息，等待 iPhone 加入热点 → iPhone 已加入网络，正在建立 AirPlay 连接（显示 iPhone 地址）→ AirPlay 已连接，正在启动 CarPlay → 已连接，正在投屏；下方详情行显示当前网络（SSID · 本机地址 · 信道）
+- 新增无线 CarPlay 失败/断开提示：MFi 签名方不可用、无可用的 Wi-Fi 网络、启动异常、MFi 认证被拒、识别信息被拒、蓝牙链路断开等，卡片显示「无线 CarPlay 未就绪」并在详情行给出具体原因；会话结束回到等待时副标题恢复为等待蓝牙
+- 新增 `CarPlayWirelessProgress` / `CarPlayWirelessStage` / `CarPlayWirelessProgressTracker`（`advance` 只前进不回退，避免延迟回调把进度拉回上一步）与单元测试 `CarPlayWirelessProgressTest`；`HomeUiHelper.applyPrimaryCard` 增加 `carPlayProgress` 参数，`HomeFragment` 订阅进度流刷新卡片并显示进度条与流光
+- 版本号 `1.0.0.5`（versionCode 448），可直接覆盖 1.0.0.4（447）
+
 ### 1.0.0.4-test · 测试版 — CarPlay 车机版（Android 4.4.2）
 - 车机在 iPhone 上的默认显示名称由应用名改为「长安 锐程CC」（`DEFAULT_VEHICLE_DISPLAY_NAME`，`Settings.vehicleDisplayName` 未设置时的缺省值）；仍可在 设置 → 车辆信息 → 显示名称 修改，下次连接生效
 - 设置页帮助文案同步说明默认值为「长安 锐程CC」

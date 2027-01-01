@@ -38,6 +38,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.doOnNextLayout
 import com.andrerinas.openheadunit.R
 import com.andrerinas.openheadunit.connection.ConnectionStage
+import com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessProgress
+import com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessStage
 import com.andrerinas.openheadunit.main.BarFitPolicy
 import com.andrerinas.openheadunit.main.HomeColorPolicy
 import com.andrerinas.openheadunit.main.HomeWifiStatusPolicy
@@ -547,7 +549,9 @@ object HomeUiHelper {
         secondsLeft: Int,
         palette: Palette,
         /** The WiFi Direct group, shown under the step while a connection comes up. */
-        networkLine: String? = null
+        networkLine: String? = null,
+        /** Wireless CarPlay bring-up step, shown on the card while the listener waits and connects. */
+        carPlayProgress: CarPlayWirelessProgress? = null
     ) {
         val card = rootView.findViewById<View>(R.id.home_primary_card) ?: return
         (card as? FrameLayout)?.let {
@@ -568,11 +572,14 @@ object HomeUiHelper {
         val carPlayLive = svc?.carPlayNativeManagerIfMade?.isLive == true ||
             svc?.carPlayWirelessManagerIfMade?.isLive == true
         val carPlayWirelessListening = svc?.carPlayWirelessManagerIfMade?.isListening == true
+        // Stale progress from an earlier attempt must not show once the listener is down or live.
+        val cpProgress = carPlayProgress?.takeIf { carPlayWirelessListening && !carPlayLive }
 
         val kickerText: String
         val titleText: String
         val subtitleText: String?
         val actionLabel: String
+        var detailText: String? = null
         if (carPlayLive || carPlayOnly) {
             kickerText = context.getString(R.string.category_carplay)
             titleText = when {
@@ -582,10 +589,12 @@ object HomeUiHelper {
             }
             subtitleText = when {
                 carPlayLive -> null
-                carPlayWirelessListening -> context.getString(R.string.home_subtitle_carplay_listening)
+                carPlayWirelessListening -> cpProgress?.let { context.getString(it.stage.label) }
+                    ?: context.getString(R.string.home_subtitle_carplay_listening)
                 decision.primary == Connection.WIFI -> context.getString(R.string.home_subtitle_carplay_wireless)
                 else -> context.getString(R.string.home_subtitle_usb)
             }
+            if (!carPlayLive && carPlayWirelessListening) detailText = cpProgress?.detail
             actionLabel = when {
                 carPlayLive -> context.getString(R.string.home_action_back_to_carplay)
                 decision.primary == Connection.WIFI -> context.getString(R.string.home_action_start_carplay_wireless)
@@ -622,12 +631,17 @@ object HomeUiHelper {
             text = secondsLeft.toString()
         }
         val detail = rootView.findViewById<TextView>(R.id.home_primary_detail)
-        detail?.text = networkLine
-        detail?.visibility = if (stage != null && !networkLine.isNullOrEmpty()) View.VISIBLE else View.GONE
+        if (detailText == null && stage != null) detailText = networkLine
+        detail?.text = detailText
+        detail?.visibility = if (!detailText.isNullOrEmpty()) View.VISIBLE else View.GONE
+        val cpBringUp = cpProgress != null && cpProgress.stage != CarPlayWirelessStage.FAILED
         val progress = rootView.findViewById<View>(R.id.home_primary_progress)
-        progress?.visibility = if (connecting && stage != null) View.VISIBLE else View.GONE
+        progress?.visibility = if ((connecting && stage != null) || cpBringUp) View.VISIBLE else View.GONE
         if (connecting && stage != null) {
             setProgress(rootView, stage.rank, ConnectionStage.STARTING_PROJECTION.rank)
+            startProgressShine(rootView)
+        } else if (cpBringUp && cpProgress != null) {
+            setProgress(rootView, cpProgress.stage.rank, CarPlayWirelessStage.STREAMING.rank)
             startProgressShine(rootView)
         } else {
             stopProgressShine(rootView)

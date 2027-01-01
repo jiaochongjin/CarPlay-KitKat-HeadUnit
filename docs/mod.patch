@@ -16,8 +16,8 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
 +        // 1.0.0.1：默认无线链路改为车机热点（NAMED_NETWORK），默认热点名称 ca / 密码 123456789。
 +        // 1.0.0.2：修复二次连接失败（内置离线身份自检/自愈、无线音频延迟表补全、重装后蓝牙 MAC 保持稳定）。
 +        // 1.0.0.3：车机在 iPhone CarPlay 中显示的名称不再写死 Open Headunit，跟随「显示名称」设置，默认应用名 CarPlay 车机版。
-+        versionCode = 447
-+        versionName = "1.0.0.4"
++        versionCode = 448
++        versionName = "1.0.0.5"
          setProperty("archivesBaseName", "${applicationId}_${versionName}")
          testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
          multiDexEnabled = true
@@ -364,7 +364,11 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
-@@ -13,6 +13,7 @@
+@@ -10,9 +10,11 @@
+ import android.os.Looper
+ import android.os.SystemClock
+ import com.andrerinas.openheadunit.BuildConfig
++import com.andrerinas.openheadunit.R
  import com.andrerinas.openheadunit.connection.carplaybox.BoxAudioSink
  import com.andrerinas.openheadunit.connection.carplaybox.BoxVideoSink
  import com.andrerinas.openheadunit.connection.carplaynative.BoxGate
@@ -372,7 +376,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
  import com.andrerinas.openheadunit.connection.carplaynative.CarPlayIdentityFile
  import com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeInfo
  import com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeManager
-@@ -78,7 +79,8 @@
+@@ -78,7 +80,8 @@
      private val storage = AirPlayStorage(
          File(CarPlayIdentityFile.privateDir(appContext), "carplay/airplay"),
      )
@@ -382,9 +386,53 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      private val base64: (String) -> ByteArray = { android.util.Base64.decode(it, android.util.Base64.DEFAULT) }
  
      private val running = AtomicBoolean(false)
-@@ -233,15 +235,27 @@
+@@ -133,6 +136,8 @@
+     @Volatile private var targetPhoneMac: String? = null
+     @Volatile private var targetPhoneUntilMs: Long = 0L
+     @Volatile private var activeConfig: LinkConfig = LinkConfig(CarPlayWirelessLink.DEFAULT, "", "")
++    /** Second line under the home card's step: the network in use once known. */
++    @Volatile private var progressNetworkDetail: String? = null
+ 
+     /** Set by a user exit, cleared by the next [start]: a WiFi join must not bring back what the user closed. */
+     @Volatile var stoppedByUser: Boolean = false
+@@ -227,22 +232,66 @@
+         return true
+     }
+ 
++    private fun networkLine(wifi: WifiNetworkInfo): String =
++        appContext.getString(R.string.cp_wireless_detail_network, wifi.ssid, wifi.ipv4.hostAddress, wifi.channel)
++
++    private fun linkLine(config: LinkConfig): String = when (config.link) {
++        CarPlayWirelessLink.WIFI_DIRECT -> appContext.getString(R.string.cp_wireless_detail_wifi_direct)
++        CarPlayWirelessLink.NAMED_NETWORK ->
++            if (config.ssid.isNotBlank()) appContext.getString(R.string.cp_wireless_detail_hotspot, config.ssid)
++            else appContext.getString(R.string.cp_wireless_stage_network)
++    }
++
++    private fun failProgress(detail: String) {
++        AppLog.w("CarPlayWireless: step failed: $detail")
++        CarPlayWirelessProgressTracker.set(CarPlayWirelessStage.FAILED, detail)
++    }
++
++    /** The Bluetooth control link went away without a stop: say so on the card unless CarPlay is already up. */
++    private fun bluetoothDropped(reason: String) {
++        if (isLive || aaSessionLive()) return
++        // Keep a more specific failure (MFi rejected, identification rejected) on screen.
++        if (CarPlayWirelessProgressTracker.progress.value?.stage == CarPlayWirelessStage.FAILED) return
++        failProgress(appContext.getString(R.string.cp_wireless_fail_bluetooth, reason))
++    }
++
++    private fun waitingProgress(detail: String?) {
++        progressNetworkDetail = detail
++        CarPlayWirelessProgressTracker.set(CarPlayWirelessStage.WAITING_FOR_PHONE, detail)
++    }
++
+     fun start(): Boolean {
+         if (!running.compareAndSet(false, true)) {
+             if (!isLive && !aaSessionLive()) nudgeReconnect()
              return true
          }
++        CarPlayWirelessProgressTracker.set(CarPlayWirelessStage.STARTING)
          signerRevision = CarPlaySigners.revision.get()
 -        val signer = CarPlaySigners.create(appContext, base64)
 +        var signer = CarPlaySigners.create(appContext, base64)
@@ -403,6 +451,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
 +        if (signer == null) {
 +            AppLog.w("CarPlayWireless: not started (no MFi signer is set up, even after restoring the bundled identity)")
              running.set(false)
++            failProgress(appContext.getString(R.string.cp_wireless_fail_no_signer))
              return false
          }
          stoppedByUser = false
@@ -410,9 +459,108 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          val config = link()
 +        AppLog.i("CarPlayWireless: starting link=${config.link} ssid='${config.ssid}'")
          activeConfig = config
++        progressNetworkDetail = null
++        CarPlayWirelessProgressTracker.set(CarPlayWirelessStage.NETWORK, linkLine(config))
          val wifi = if (config.link == CarPlayWirelessLink.WIFI_DIRECT) {
              startLocalHotspotIfSupported()
-@@ -748,6 +762,16 @@
+             waitForWifiNetwork().also { if (it == null) stopLocalHotspot() }
+@@ -256,6 +305,7 @@
+         if (wifi == null) {
+             AppLog.w("CarPlayWireless: not started (no active Wi-Fi/AP IPv4 address, link ${config.link})")
+             running.set(false)
++            failProgress(appContext.getString(R.string.cp_wireless_fail_no_network))
+             return false
+         }
+         val (btMacBytes, hasRealBtMac) = resolveBluetoothMac()
+@@ -296,6 +346,10 @@
+                 bindAddress = wifi.ipv4,
+                 onPhoneService = { svc ->
+                     AppLog.i("CarPlayWireless: discovered iPhone mDNS service ${svc.instanceName} at ${svc.address.hostAddress}:${svc.port}")
++                    val base = progressNetworkDetail
++                    val detail = if (base != null) appContext.getString(R.string.cp_wireless_detail_iphone, base, svc.address.hostAddress)
++                    else appContext.getString(R.string.cp_wireless_detail_iphone_only, svc.address.hostAddress)
++                    CarPlayWirelessProgressTracker.advance(CarPlayWirelessStage.PHONE_ON_NETWORK, detail)
+                 },
+             )
+             responder.start()
+@@ -318,10 +372,12 @@
+                 AppLog.w("CarPlayWireless: no Bluetooth adapter available; mDNS/AirPlay only")
+             }
+             CarPlayStatusTracker.setListening(true)
++            waitingProgress(networkLine(wifi))
+             true
+         } catch (e: Exception) {
+             AppLog.e("CarPlayWireless: start failed (${e.javaClass.simpleName}: ${e.message})", e)
+             stopAll()
++            failProgress(appContext.getString(R.string.cp_wireless_fail_start, e.message ?: e.javaClass.simpleName))
+             false
+         }
+     }
+@@ -360,6 +416,7 @@
+             phaseFlow.value = Phase.Idle
+             endsFlow.value = endsFlow.value + 1
+             mdns?.resetDiscovery()
++            if (running.get()) waitingProgress(progressNetworkDetail)
+         }
+         CarPlayStatusTracker.setLive(false)
+         if (reason == CarPlayNativeManager.USER_EXIT) {
+@@ -387,6 +444,8 @@
+         server = null
+         stopLocalHotspot()
+         releaseMulticastLock()
++        progressNetworkDetail = null
++        CarPlayWirelessProgressTracker.clear()
+     }
+ 
+     /** Clears any stale BT iAP2 handoff and refreshes mDNS discovery so an idle iPhone reconnects. */
+@@ -428,9 +487,17 @@
+         }
+         if (wifi == null) {
+             AppLog.w("CarPlayWireless: BT iAP2 from ${device.address} dropped (no active Wi-Fi)")
++            failProgress(appContext.getString(R.string.cp_wireless_fail_no_network))
+             runCatching { stream.close() }
+             return
+         }
++        val phoneLabel = runCatching { device.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: "iPhone"
++        val line = networkLine(wifi)
++        progressNetworkDetail = line
++        CarPlayWirelessProgressTracker.set(
++            CarPlayWirelessStage.BLUETOOTH,
++            appContext.getString(R.string.cp_wireless_detail_phone, phoneLabel, line),
++        )
+         val runner = WirelessIap2Runner(
+             stream = stream,
+             signers = signer,
+@@ -443,6 +510,12 @@
+             airPlayPort = airPlayPort,
+             wifi = wifi,
+             clock = clock,
++            onAuthenticated = { CarPlayWirelessProgressTracker.advance(CarPlayWirelessStage.AUTHENTICATED) },
++            onWifiSent = { CarPlayWirelessProgressTracker.advance(CarPlayWirelessStage.WIFI_SENT) },
++            onFailMfi = { message -> failProgress(appContext.getString(R.string.cp_wireless_fail_mfi, message)) },
++            onFailAuth = { failProgress(appContext.getString(R.string.cp_wireless_fail_auth)) },
++            onFailIdent = { failProgress(appContext.getString(R.string.cp_wireless_fail_ident)) },
++            onBluetoothDropped = { reason -> bluetoothDropped(reason) },
+         )
+         activeIap2Runner = runner
+         runner.start()
+@@ -473,6 +546,7 @@
+ 
+         override fun onControlConnection(peer: String) {
+             AppLog.i("CarPlayWireless: AirPlay control connection from $peer")
++            CarPlayWirelessProgressTracker.advance(CarPlayWirelessStage.AIRPLAY, progressNetworkDetail)
+             onRaiseScreen()
+         }
+ 
+@@ -482,6 +556,7 @@
+ 
+         override fun onStreaming() {
+             AppLog.i("CarPlayWireless: streaming live!")
++            CarPlayWirelessProgressTracker.set(CarPlayWirelessStage.STREAMING, progressNetworkDetail)
+             phaseFlow.value = Phase.Streaming
+         }
+ 
+@@ -748,6 +823,16 @@
          val saved = prefs.getString(KEY_BT_MAC, null)
          parseMac(saved)?.let { return it to false }
  
@@ -429,7 +577,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          val generated = ByteArray(6)
          SecureRandom().nextBytes(generated)
          generated[0] = ((generated[0].toInt() and 0xFC) or 0x02).toByte()
-@@ -755,6 +779,16 @@
+@@ -755,6 +840,16 @@
          return generated to false
      }
  
@@ -446,6 +594,181 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      @SuppressLint("MissingPermission")
      private fun startBondedProbe(adapter: BluetoothAdapter, bt: CarPlayBluetoothIap2) {
          Thread({
+@@ -823,6 +918,13 @@
+         private val airPlayPort: Int,
+         private val wifi: WifiNetworkInfo,
+         private val clock: () -> Long,
++        /** Reported to the outer manager, which holds the app context for the step strings. */
++        private val onAuthenticated: () -> Unit = {},
++        private val onWifiSent: () -> Unit = {},
++        private val onFailMfi: (String) -> Unit = {},
++        private val onFailAuth: () -> Unit = {},
++        private val onFailIdent: () -> Unit = {},
++        private val onBluetoothDropped: (String) -> Unit = {},
+     ) {
+         private val link = Iap2Link()
+         private val framer = Iap2Csm.Framer()
+@@ -864,9 +966,15 @@
+                     flush()
+                 }
+             } catch (e: IOException) {
+-                if (!stopped.get()) AppLog.w("CarPlayWireless: BT iAP2 ended (${e.message})")
++                if (!stopped.get()) {
++                    AppLog.w("CarPlayWireless: BT iAP2 ended (${e.message})")
++                    onBluetoothDropped(e.message ?: "eof")
++                }
+             } catch (e: RuntimeException) {
+-                if (!stopped.get()) AppLog.w("CarPlayWireless: BT iAP2 failed (${e.javaClass.simpleName}: ${e.message})")
++                if (!stopped.get()) {
++                    AppLog.w("CarPlayWireless: BT iAP2 failed (${e.javaClass.simpleName}: ${e.message})")
++                    onBluetoothDropped(e.message ?: e.javaClass.simpleName)
++                }
+             } finally {
+                 runCatching { stream.close() }
+             }
+@@ -886,7 +994,9 @@
+                     }
+                     is Iap2Link.Event.FileTransfer -> Unit
+                     is Iap2Link.Event.Dead -> {
+-                        AppLog.i("CarPlayWireless: BT iAP2 link closed (${event.error?.text ?: "eof"})")
++                        val reason = event.error?.text ?: "eof"
++                        AppLog.i("CarPlayWireless: BT iAP2 link closed ($reason)")
++                        if (!stopped.get()) onBluetoothDropped(reason)
+                         stop()
+                         return
+                     }
+@@ -899,6 +1009,7 @@
+                 Iap2Messages.REQUEST_CERTIFICATE -> {
+                     val cert = try { signers.identity().also { signer = it }.certificate() } catch (e: SignerException) {
+                         AppLog.w("CarPlayWireless: MFi cert failed (${e.message})")
++                        onFailMfi(e.message ?: e.javaClass.simpleName)
+                         stop()
+                         return
+                     }
+@@ -910,14 +1021,19 @@
+                         (signer ?: throw SignerException("no certificate was read")).sign(challenge)
+                     } catch (e: SignerException) {
+                         AppLog.w("CarPlayWireless: MFi sign failed (${e.message})")
++                        onFailMfi(e.message ?: e.javaClass.simpleName)
+                         stop()
+                         return
+                     }
+                     sendFrame(Iap2Messages.response(sig))
+                 }
+-                Iap2Messages.AUTHENTICATION_SUCCEEDED -> AppLog.i("CarPlayWireless: BT iAP2 authentication succeeded")
++                Iap2Messages.AUTHENTICATION_SUCCEEDED -> {
++                    AppLog.i("CarPlayWireless: BT iAP2 authentication succeeded")
++                    onAuthenticated()
++                }
+                 Iap2Messages.AUTHENTICATION_FAILED -> {
+                     AppLog.w("CarPlayWireless: BT iAP2 authentication failed")
++                    onFailAuth()
+                     stop()
+                 }
+                 Iap2Messages.START_IDENTIFICATION -> sendFrame(buildWirelessIdentification())
+@@ -931,6 +1047,7 @@
+                         sendFrame(buildWirelessIdentification())
+                     } else {
+                         AppLog.w("CarPlayWireless: BT iAP2 identification rejected")
++                        onFailIdent()
+                     }
+                 }
+                 Iap2Messages.REQUEST_WIFI_INFORMATION -> sendWifiInformation()
+@@ -994,8 +1111,10 @@
+         private fun sendWifiInformation() {
+             AppLog.i("CarPlayWireless: sending WiFiInformation (ssid='${wifi.ssid}', ch=${wifi.channel})")
+             sendFrame(Iap2Messages.wifiInformation(wifi.ssid, wifi.passphrase, wifi.channel))
++            onWifiSent()
+         }
+ 
++
+         private var lastStartSentMs = 0L
+ 
+         private fun sendStartWirelessSession(force: Boolean = false) {
+diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgress.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgress.kt
+--- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgress.kt
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgress.kt
+@@ -0,0 +1,80 @@
++package com.andrerinas.openheadunit.connection.carplaynative.wireless
++
++import androidx.annotation.StringRes
++import com.andrerinas.openheadunit.R
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.asStateFlow
++
++/**
++ * A user-visible step of bringing wireless CarPlay up, shown on the home card while the listener
++ * waits for the iPhone and during the handshake.
++ *
++ * Declared ranks give the display order; [FAILED] sits past every step so a failure reported from
++ * an earlier step is not ignored, while [CarPlayWirelessProgressTracker.advance] never lets a late
++ * callback from an earlier step rewind a later one.
++ */
++enum class CarPlayWirelessStage(val rank: Int, @StringRes val label: Int) {
++    /** The listener is being set up (MFi identity check, reading the link settings). */
++    STARTING(10, R.string.cp_wireless_stage_starting),
++
++    /** Waiting for the hotspot / named Wi-Fi network this unit will tell the iPhone about. */
++    NETWORK(20, R.string.cp_wireless_stage_network),
++
++    /** AirPlay and Bluetooth listeners are up; waiting for the iPhone to dial in over Bluetooth. */
++    WAITING_FOR_PHONE(30, R.string.cp_wireless_stage_waiting),
++
++    /** The iPhone opened the Bluetooth iAP2 link; MFi certificate/challenge exchange is running. */
++    BLUETOOTH(40, R.string.cp_wireless_stage_bluetooth),
++
++    /** MFi authentication passed; identification is being exchanged. */
++    AUTHENTICATED(50, R.string.cp_wireless_stage_authenticated),
++
++    /** Wi-Fi name/password/channel were sent; the iPhone is expected to join the hotspot now. */
++    WIFI_SENT(60, R.string.cp_wireless_stage_wifi_sent),
++
++    /** The iPhone is on the network (mDNS service seen); AirPlay is being opened. */
++    PHONE_ON_NETWORK(70, R.string.cp_wireless_stage_phone_on_network),
++
++    /** AirPlay control connection is up; the CarPlay session is starting. */
++    AIRPLAY(80, R.string.cp_wireless_stage_airplay),
++
++    /** Video/audio are streaming. */
++    STREAMING(90, R.string.cp_wireless_stage_streaming),
++
++    /** Something stopped the bring-up; [CarPlayWirelessProgress.detail] says what. */
++    FAILED(100, R.string.cp_wireless_stage_failed),
++}
++
++/** Current step plus an optional second line (the network in use, or why it failed). */
++data class CarPlayWirelessProgress(val stage: CarPlayWirelessStage, val detail: String? = null)
++
++/**
++ * Process-wide progress for the home card, so the home can follow it without forcing the wireless
++ * manager to be created first. StateFlow is safe to write from the iAP2 / AirPlay threads.
++ */
++object CarPlayWirelessProgressTracker {
++
++    private val _progress = MutableStateFlow<CarPlayWirelessProgress?>(null)
++    val progress = _progress.asStateFlow()
++
++    /** Unconditional: a fresh start, a return to waiting after a session, or a failure. */
++    fun set(stage: CarPlayWirelessStage, detail: String? = null) {
++        _progress.value = CarPlayWirelessProgress(stage, detail)
++    }
++
++    /**
++     * Forward only: a stale callback from an earlier step cannot rewind the display, and a failure
++     * stays visible until a fresh [set] starts the next attempt. Keeps the current detail unless a
++     * new one is given.
++     */
++    fun advance(stage: CarPlayWirelessStage, detail: String? = _progress.value?.detail) {
++        val current = _progress.value
++        if (current == null || current.stage == CarPlayWirelessStage.FAILED || stage.rank >= current.stage.rank) {
++            _progress.value = CarPlayWirelessProgress(stage, detail)
++        }
++    }
++
++    fun clear() {
++        _progress.value = null
++    }
++}
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilter.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilter.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilter.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilter.kt
@@ -462,7 +785,15 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/main/HomeFragment.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/HomeFragment.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/main/HomeFragment.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/HomeFragment.kt
-@@ -124,6 +124,7 @@
+@@ -38,6 +38,7 @@
+ import android.os.Build
+ import android.bluetooth.BluetoothDevice
+ import android.os.CountDownTimer
++import com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessProgressTracker
+ import com.andrerinas.openheadunit.connection.wifi.direct.WifiBandCapability
+ import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.DriverCandidatePolicy
+ import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.WakeBackoffs
+@@ -124,6 +125,7 @@
      private lateinit var selfModeTile: View
      private lateinit var usbTile: View
      private lateinit var settingsTile: View
@@ -470,7 +801,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      private lateinit var wifiTile: View
      private lateinit var exitButton: View
      private lateinit var appsButton: View
-@@ -230,6 +231,7 @@
+@@ -230,6 +232,7 @@
          selfModeTile = container.findViewById(R.id.self_mode_button)
          usbTile = container.findViewById(R.id.usb_button)
          settingsTile = container.findViewById(R.id.settings_button)
@@ -478,7 +809,31 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          wifiTile = container.findViewById(R.id.wifi_button)
          exitButton = container.findViewById(R.id.exit_button)
          appsButton = container.findViewById(R.id.apps_button)
-@@ -1896,6 +1898,9 @@
+@@ -319,6 +322,13 @@
+             }
+         }
+ 
++        // Wireless CarPlay reports each bring-up step (Bluetooth, MFi, Wi-Fi info, AirPlay) on the card.
++        viewLifecycleOwner.lifecycleScope.launch {
++            repeatOnLifecycle(Lifecycle.State.STARTED) {
++                CarPlayWirelessProgressTracker.progress.collect { renderHome() }
++            }
++        }
++
+         mainViewModel.usbDevices.observe(viewLifecycleOwner) { renderHome() }
+         mainViewModel.homePressed.observe(viewLifecycleOwner) { showFirstPage(animate = isResumed) }
+ 
+@@ -562,7 +572,8 @@
+         HomeUiHelper.applyBar(ctx, root, appSettings, barConnections, palette, decision.tiles)
+         HomeUiHelper.applyPrimaryCard(
+             ctx, root, appSettings, decision, usbPhone?.let { phoneName(it) }, reconnectSecondsLeft, palette,
+-            networkLine = ConnectionStageTracker.network.value?.let { networkText(it) }
++            networkLine = ConnectionStageTracker.network.value?.let { networkText(it) },
++            carPlayProgress = CarPlayWirelessProgressTracker.progress.value
+         )
+         HomeUiHelper.fitDriverBar(root, appSettings.homeButtonScalePercent)
+         val waiting = homeWifiStatus?.isWaitingForHotspot == true
+@@ -1896,6 +1907,9 @@
          settingsTile.setOnClickListener {
              startActivity(Intent(requireContext(), SettingsActivity::class.java))
          }
@@ -673,7 +1028,16 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/utils/HomeUiHelper.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/HomeUiHelper.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/utils/HomeUiHelper.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/HomeUiHelper.kt
-@@ -91,7 +91,7 @@
+@@ -38,6 +38,8 @@
+ import androidx.core.view.doOnNextLayout
+ import com.andrerinas.openheadunit.R
+ import com.andrerinas.openheadunit.connection.ConnectionStage
++import com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessProgress
++import com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessStage
+ import com.andrerinas.openheadunit.main.BarFitPolicy
+ import com.andrerinas.openheadunit.main.HomeColorPolicy
+ import com.andrerinas.openheadunit.main.HomeWifiStatusPolicy
+@@ -91,7 +93,7 @@
      )
  
      private val scaledTiles = listOf(
@@ -682,7 +1046,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          R.id.sidebar_apps_button,
          // The scroll view keeps the tiles' width, so it scales with them.
          R.id.home_bar_scroll
-@@ -102,7 +102,7 @@
+@@ -102,7 +104,7 @@
       * the icon like the others, so it stays readable at the smallest scale too.
       */
      private val fittedTiles = listOf(
@@ -691,6 +1055,68 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          R.id.sidebar_apps_button,
          R.id.home_bar_scroll
      )
+@@ -547,7 +549,9 @@
+         secondsLeft: Int,
+         palette: Palette,
+         /** The WiFi Direct group, shown under the step while a connection comes up. */
+-        networkLine: String? = null
++        networkLine: String? = null,
++        /** Wireless CarPlay bring-up step, shown on the card while the listener waits and connects. */
++        carPlayProgress: CarPlayWirelessProgress? = null
+     ) {
+         val card = rootView.findViewById<View>(R.id.home_primary_card) ?: return
+         (card as? FrameLayout)?.let {
+@@ -568,11 +572,14 @@
+         val carPlayLive = svc?.carPlayNativeManagerIfMade?.isLive == true ||
+             svc?.carPlayWirelessManagerIfMade?.isLive == true
+         val carPlayWirelessListening = svc?.carPlayWirelessManagerIfMade?.isListening == true
++        // Stale progress from an earlier attempt must not show once the listener is down or live.
++        val cpProgress = carPlayProgress?.takeIf { carPlayWirelessListening && !carPlayLive }
+ 
+         val kickerText: String
+         val titleText: String
+         val subtitleText: String?
+         val actionLabel: String
++        var detailText: String? = null
+         if (carPlayLive || carPlayOnly) {
+             kickerText = context.getString(R.string.category_carplay)
+             titleText = when {
+@@ -582,10 +589,12 @@
+             }
+             subtitleText = when {
+                 carPlayLive -> null
+-                carPlayWirelessListening -> context.getString(R.string.home_subtitle_carplay_listening)
++                carPlayWirelessListening -> cpProgress?.let { context.getString(it.stage.label) }
++                    ?: context.getString(R.string.home_subtitle_carplay_listening)
+                 decision.primary == Connection.WIFI -> context.getString(R.string.home_subtitle_carplay_wireless)
+                 else -> context.getString(R.string.home_subtitle_usb)
+             }
++            if (!carPlayLive && carPlayWirelessListening) detailText = cpProgress?.detail
+             actionLabel = when {
+                 carPlayLive -> context.getString(R.string.home_action_back_to_carplay)
+                 decision.primary == Connection.WIFI -> context.getString(R.string.home_action_start_carplay_wireless)
+@@ -622,13 +631,18 @@
+             text = secondsLeft.toString()
+         }
+         val detail = rootView.findViewById<TextView>(R.id.home_primary_detail)
+-        detail?.text = networkLine
+-        detail?.visibility = if (stage != null && !networkLine.isNullOrEmpty()) View.VISIBLE else View.GONE
++        if (detailText == null && stage != null) detailText = networkLine
++        detail?.text = detailText
++        detail?.visibility = if (!detailText.isNullOrEmpty()) View.VISIBLE else View.GONE
++        val cpBringUp = cpProgress != null && cpProgress.stage != CarPlayWirelessStage.FAILED
+         val progress = rootView.findViewById<View>(R.id.home_primary_progress)
+-        progress?.visibility = if (connecting && stage != null) View.VISIBLE else View.GONE
++        progress?.visibility = if ((connecting && stage != null) || cpBringUp) View.VISIBLE else View.GONE
+         if (connecting && stage != null) {
+             setProgress(rootView, stage.rank, ConnectionStage.STARTING_PROJECTION.rank)
+             startProgressShine(rootView)
++        } else if (cpBringUp && cpProgress != null) {
++            setProgress(rootView, cpProgress.stage.rank, CarPlayWirelessStage.STREAMING.rank)
++            startProgressShine(rootView)
+         } else {
+             stopProgressShine(rootView)
+         }
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt
@@ -1027,6 +1453,36 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      <string name="home_action_back_to_carplay">返回 Apple CarPlay</string>
      <string name="home_action_start_carplay_wireless">启动无线 CarPlay</string>
      <string name="home_action_connect_carplay_usb">检查 USB 连接</string>
+@@ -2115,4 +2128,29 @@
+     <string name="mic_device_type_wired">有线耳机</string>
+     <string name="mic_device_type_builtin">内置</string>
+     <string name="native_aa_wake_stuck_hint">手机无法连接，且此 Android 版本不允许应用自行重启蓝牙。要唤醒手机，请将手机蓝牙关闭后再重新打开，或重启 Open Headunit。</string>
++
++    <!-- Wireless CarPlay bring-up progress shown on the home card -->
++    <string name="cp_wireless_stage_starting">正在启动无线 CarPlay…</string>
++    <string name="cp_wireless_stage_network">正在准备 Wi-Fi 网络…</string>
++    <string name="cp_wireless_stage_waiting">等待 iPhone 连接蓝牙…</string>
++    <string name="cp_wireless_stage_bluetooth">iPhone 蓝牙已连接，正在认证 MFi…</string>
++    <string name="cp_wireless_stage_authenticated">MFi 认证通过，正在交换识别信息…</string>
++    <string name="cp_wireless_stage_wifi_sent">已发送 Wi-Fi 信息，等待 iPhone 加入热点…</string>
++    <string name="cp_wireless_stage_phone_on_network">iPhone 已加入网络，正在建立 AirPlay 连接…</string>
++    <string name="cp_wireless_stage_airplay">AirPlay 已连接，正在启动 CarPlay…</string>
++    <string name="cp_wireless_stage_streaming">已连接，正在投屏</string>
++    <string name="cp_wireless_stage_failed">无线 CarPlay 未就绪</string>
++    <string name="cp_wireless_detail_network">网络 %1$s · %2$s · 信道 %3$d</string>
++    <string name="cp_wireless_detail_hotspot">车机热点 %1$s</string>
++    <string name="cp_wireless_detail_wifi_direct">Wi-Fi Direct</string>
++    <string name="cp_wireless_detail_phone">%1$s · %2$s</string>
++    <string name="cp_wireless_detail_iphone">%1$s · iPhone %2$s</string>
++    <string name="cp_wireless_detail_iphone_only">iPhone %1$s</string>
++    <string name="cp_wireless_fail_no_signer">没有可用的 MFi 签名方（内置身份恢复也失败）</string>
++    <string name="cp_wireless_fail_no_network">没有可用的 Wi-Fi 网络（车机热点是否已开启？）</string>
++    <string name="cp_wireless_fail_start">启动失败：%1$s</string>
++    <string name="cp_wireless_fail_mfi">MFi 认证失败：%1$s</string>
++    <string name="cp_wireless_fail_auth">iPhone 拒绝了 MFi 认证</string>
++    <string name="cp_wireless_fail_ident">iPhone 拒绝了车机识别信息</string>
++    <string name="cp_wireless_fail_bluetooth">蓝牙连接已断开（%1$s）</string>
+ </resources>
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/res/values-zh-rTW/strings.xml carplay-442/app/src/main/res/values-zh-rTW/strings.xml
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ carplay-442/app/src/main/res/values-zh-rTW/strings.xml
@@ -1145,6 +1601,36 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      <string name="home_action_back_to_carplay">Back to Apple CarPlay</string>
      <string name="home_action_start_carplay_wireless">Start Wireless CarPlay</string>
      <string name="home_action_connect_carplay_usb">Check USB connection</string>
+@@ -2257,4 +2270,29 @@
+     <string name="mic_device_type_usb">USB</string>
+     <string name="mic_device_type_wired">Wired Headset</string>
+     <string name="mic_device_type_builtin">Built-in</string>
++
++    <!-- Wireless CarPlay bring-up progress shown on the home card -->
++    <string name="cp_wireless_stage_starting">Starting wireless CarPlay…</string>
++    <string name="cp_wireless_stage_network">Preparing the Wi-Fi network…</string>
++    <string name="cp_wireless_stage_waiting">Waiting for iPhone to connect over Bluetooth…</string>
++    <string name="cp_wireless_stage_bluetooth">iPhone Bluetooth connected, authenticating (MFi)…</string>
++    <string name="cp_wireless_stage_authenticated">MFi authenticated, exchanging identification…</string>
++    <string name="cp_wireless_stage_wifi_sent">Wi-Fi details sent, waiting for iPhone to join the hotspot…</string>
++    <string name="cp_wireless_stage_phone_on_network">iPhone joined the network, opening AirPlay…</string>
++    <string name="cp_wireless_stage_airplay">AirPlay connected, starting CarPlay…</string>
++    <string name="cp_wireless_stage_streaming">Connected, streaming</string>
++    <string name="cp_wireless_stage_failed">Wireless CarPlay not ready</string>
++    <string name="cp_wireless_detail_network">Network %1$s · %2$s · channel %3$d</string>
++    <string name="cp_wireless_detail_hotspot">Hotspot %1$s</string>
++    <string name="cp_wireless_detail_wifi_direct">Wi-Fi Direct</string>
++    <string name="cp_wireless_detail_phone">%1$s · %2$s</string>
++    <string name="cp_wireless_detail_iphone">%1$s · iPhone %2$s</string>
++    <string name="cp_wireless_detail_iphone_only">iPhone %1$s</string>
++    <string name="cp_wireless_fail_no_signer">No usable MFi signer (restoring the bundled identity also failed)</string>
++    <string name="cp_wireless_fail_no_network">No usable Wi-Fi network (is the head unit hotspot on?)</string>
++    <string name="cp_wireless_fail_start">Start failed: %1$s</string>
++    <string name="cp_wireless_fail_mfi">MFi authentication failed: %1$s</string>
++    <string name="cp_wireless_fail_auth">The iPhone rejected the MFi authentication</string>
++    <string name="cp_wireless_fail_ident">The iPhone rejected the accessory identification</string>
++    <string name="cp_wireless_fail_bluetooth">Bluetooth link dropped (%1$s)</string>
+ </resources>
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/res/xml/shortcuts.xml carplay-442/app/src/main/res/xml/shortcuts.xml
 --- a/app/src/main/res/xml/shortcuts.xml
 +++ carplay-442/app/src/main/res/xml/shortcuts.xml
@@ -1280,6 +1766,73 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          assertEquals(CarPlayWirelessLink.NAMED_NETWORK, CarPlayWirelessLink.byIdOrDefault(1))
      }
  
+diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgressTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgressTest.kt
+--- a/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgressTest.kt
++++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgressTest.kt
+@@ -0,0 +1,63 @@
++package com.andrerinas.openheadunit.connection.carplaynative.wireless
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Before
++import org.junit.Test
++
++class CarPlayWirelessProgressTest {
++
++    @Before
++    fun reset() {
++        CarPlayWirelessProgressTracker.clear()
++    }
++
++    @Test
++    fun `clear leaves no progress so the home falls back to its default text`() {
++        CarPlayWirelessProgressTracker.set(CarPlayWirelessStage.WAITING_FOR_PHONE, "网络 ca · 192.168.43.1 · 信道 6")
++        CarPlayWirelessProgressTracker.clear()
++        assertNull(CarPlayWirelessProgressTracker.progress.value)
++    }
++
++    @Test
++    fun `advance walks the steps forward and keeps the last detail`() {
++        CarPlayWirelessProgressTracker.set(CarPlayWirelessStage.WAITING_FOR_PHONE, "网络 ca · 192.168.43.1 · 信道 6")
++        CarPlayWirelessProgressTracker.advance(CarPlayWirelessStage.BLUETOOTH)
++        assertEquals(CarPlayWirelessStage.BLUETOOTH, CarPlayWirelessProgressTracker.progress.value?.stage)
++        assertEquals("网络 ca · 192.168.43.1 · 信道 6", CarPlayWirelessProgressTracker.progress.value?.detail)
++        CarPlayWirelessProgressTracker.advance(CarPlayWirelessStage.WIFI_SENT)
++        assertEquals(CarPlayWirelessStage.WIFI_SENT, CarPlayWirelessProgressTracker.progress.value?.stage)
++    }
++
++    @Test
++    fun `a late callback from an earlier step cannot rewind the card`() {
++        CarPlayWirelessProgressTracker.set(CarPlayWirelessStage.STREAMING)
++        CarPlayWirelessProgressTracker.advance(CarPlayWirelessStage.BLUETOOTH)
++        assertEquals(CarPlayWirelessStage.STREAMING, CarPlayWirelessProgressTracker.progress.value?.stage)
++    }
++
++    @Test
++    fun `a failure is shown even from an earlier step and outranks the progress before it`() {
++        CarPlayWirelessProgressTracker.set(CarPlayWirelessStage.WIFI_SENT)
++        CarPlayWirelessProgressTracker.advance(CarPlayWirelessStage.FAILED, "iPhone 拒绝了 MFi 认证")
++        assertEquals(CarPlayWirelessStage.FAILED, CarPlayWirelessProgressTracker.progress.value?.stage)
++        assertEquals("iPhone 拒绝了 MFi 认证", CarPlayWirelessProgressTracker.progress.value?.detail)
++    }
++
++    @Test
++    fun `a new attempt set rewinds the steps and clears the old failure`() {
++        CarPlayWirelessProgressTracker.set(CarPlayWirelessStage.FAILED, "蓝牙连接已断开（eof）")
++        CarPlayWirelessProgressTracker.set(CarPlayWirelessStage.STARTING)
++        assertEquals(CarPlayWirelessStage.STARTING, CarPlayWirelessProgressTracker.progress.value?.stage)
++        assertNull(CarPlayWirelessProgressTracker.progress.value?.detail)
++        CarPlayWirelessProgressTracker.advance(CarPlayWirelessStage.BLUETOOTH, "iPhone · 网络 ca")
++        assertEquals("iPhone · 网络 ca", CarPlayWirelessProgressTracker.progress.value?.detail)
++    }
++
++    @Test
++    fun `session end puts the card back on waiting with the network line`() {
++        CarPlayWirelessProgressTracker.set(CarPlayWirelessStage.STREAMING, "网络 ca · 192.168.43.1 · 信道 6")
++        CarPlayWirelessProgressTracker.set(CarPlayWirelessStage.WAITING_FOR_PHONE, "网络 ca · 192.168.43.1 · 信道 6")
++        assertEquals(CarPlayWirelessStage.WAITING_FOR_PHONE, CarPlayWirelessProgressTracker.progress.value?.stage)
++    }
++}
 diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/test/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilterTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilterTest.kt
 --- a/app/src/test/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilterTest.kt
 +++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilterTest.kt

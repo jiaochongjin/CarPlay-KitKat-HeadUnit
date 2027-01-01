@@ -2270,4 +2270,29 @@
     <string name="mic_device_type_usb">USB</string>
     <string name="mic_device_type_wired">Wired Headset</string>
     <string name="mic_device_type_builtin">Built-in</string>
+
+    <!-- Wireless CarPlay bring-up progress shown on the home card -->
+    <string name="cp_wireless_stage_starting">Starting wireless CarPlay…</string>
+    <string name="cp_wireless_stage_network">Preparing the Wi-Fi network…</string>
+    <string name="cp_wireless_stage_waiting">Waiting for iPhone to connect over Bluetooth…</string>
+    <string name="cp_wireless_stage_bluetooth">iPhone Bluetooth connected, authenticating (MFi)…</string>
+    <string name="cp_wireless_stage_authenticated">MFi authenticated, exchanging identification…</string>
+    <string name="cp_wireless_stage_wifi_sent">Wi-Fi details sent, waiting for iPhone to join the hotspot…</string>
+    <string name="cp_wireless_stage_phone_on_network">iPhone joined the network, opening AirPlay…</string>
+    <string name="cp_wireless_stage_airplay">AirPlay connected, starting CarPlay…</string>
+    <string name="cp_wireless_stage_streaming">Connected, streaming</string>
+    <string name="cp_wireless_stage_failed">Wireless CarPlay not ready</string>
+    <string name="cp_wireless_detail_network">Network %1$s · %2$s · channel %3$d</string>
+    <string name="cp_wireless_detail_hotspot">Hotspot %1$s</string>
+    <string name="cp_wireless_detail_wifi_direct">Wi-Fi Direct</string>
+    <string name="cp_wireless_detail_phone">%1$s · %2$s</string>
+    <string name="cp_wireless_detail_iphone">%1$s · iPhone %2$s</string>
+    <string name="cp_wireless_detail_iphone_only">iPhone %1$s</string>
+    <string name="cp_wireless_fail_no_signer">No usable MFi signer (restoring the bundled identity also failed)</string>
+    <string name="cp_wireless_fail_no_network">No usable Wi-Fi network (is the head unit hotspot on?)</string>
+    <string name="cp_wireless_fail_start">Start failed: %1$s</string>
+    <string name="cp_wireless_fail_mfi">MFi authentication failed: %1$s</string>
+    <string name="cp_wireless_fail_auth">The iPhone rejected the MFi authentication</string>
+    <string name="cp_wireless_fail_ident">The iPhone rejected the accessory identification</string>
+    <string name="cp_wireless_fail_bluetooth">Bluetooth link dropped (%1$s)</string>
 </resources>

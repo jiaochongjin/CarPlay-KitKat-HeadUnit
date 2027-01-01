@@ -2128,4 +2128,29 @@
     <string name="mic_device_type_wired">有线耳机</string>
     <string name="mic_device_type_builtin">内置</string>
     <string name="native_aa_wake_stuck_hint">手机无法连接，且此 Android 版本不允许应用自行重启蓝牙。要唤醒手机，请将手机蓝牙关闭后再重新打开，或重启 Open Headunit。</string>
+
+    <!-- Wireless CarPlay bring-up progress shown on the home card -->
+    <string name="cp_wireless_stage_starting">正在启动无线 CarPlay…</string>
+    <string name="cp_wireless_stage_network">正在准备 Wi-Fi 网络…</string>
+    <string name="cp_wireless_stage_waiting">等待 iPhone 连接蓝牙…</string>
+    <string name="cp_wireless_stage_bluetooth">iPhone 蓝牙已连接，正在认证 MFi…</string>
+    <string name="cp_wireless_stage_authenticated">MFi 认证通过，正在交换识别信息…</string>
+    <string name="cp_wireless_stage_wifi_sent">已发送 Wi-Fi 信息，等待 iPhone 加入热点…</string>
+    <string name="cp_wireless_stage_phone_on_network">iPhone 已加入网络，正在建立 AirPlay 连接…</string>
+    <string name="cp_wireless_stage_airplay">AirPlay 已连接，正在启动 CarPlay…</string>
+    <string name="cp_wireless_stage_streaming">已连接，正在投屏</string>
+    <string name="cp_wireless_stage_failed">无线 CarPlay 未就绪</string>
+    <string name="cp_wireless_detail_network">网络 %1$s · %2$s · 信道 %3$d</string>
+    <string name="cp_wireless_detail_hotspot">车机热点 %1$s</string>
+    <string name="cp_wireless_detail_wifi_direct">Wi-Fi Direct</string>
+    <string name="cp_wireless_detail_phone">%1$s · %2$s</string>
+    <string name="cp_wireless_detail_iphone">%1$s · iPhone %2$s</string>
+    <string name="cp_wireless_detail_iphone_only">iPhone %1$s</string>
+    <string name="cp_wireless_fail_no_signer">没有可用的 MFi 签名方（内置身份恢复也失败）</string>
+    <string name="cp_wireless_fail_no_network">没有可用的 Wi-Fi 网络（车机热点是否已开启？）</string>
+    <string name="cp_wireless_fail_start">启动失败：%1$s</string>
+    <string name="cp_wireless_fail_mfi">MFi 认证失败：%1$s</string>
+    <string name="cp_wireless_fail_auth">iPhone 拒绝了 MFi 认证</string>
+    <string name="cp_wireless_fail_ident">iPhone 拒绝了车机识别信息</string>
+    <string name="cp_wireless_fail_bluetooth">蓝牙连接已断开（%1$s）</string>
 </resources>
