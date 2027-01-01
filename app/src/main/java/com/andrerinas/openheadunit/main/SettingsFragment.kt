@@ -3316,6 +3316,17 @@ class SettingsFragment : Fragment() {
         ))
 
         items.add(SettingItem.SettingEntry(
+            stableId = "memoryClean",
+            nameResId = R.string.memory_clean_title,
+            value = "",
+            descriptionResId = R.string.memory_clean_entry_desc,
+            searchKeywords = "memory clean ram cache background apps 内存清理",
+            onClick = {
+                startActivity(Intent(requireContext(), MemoryCleanActivity::class.java))
+            }
+        ))
+
+        items.add(SettingItem.SettingEntry(
             stableId = "viewLogs",
             nameResId = R.string.log_viewer_title,
             value = "",

@@ -126,6 +126,7 @@ class HomeFragment : Fragment() {
     private lateinit var usbTile: View
     private lateinit var settingsTile: View
     private var logTile: View? = null
+    private var cleanTile: View? = null
     private lateinit var wifiTile: View
     private lateinit var exitButton: View
     private lateinit var appsButton: View
@@ -233,6 +234,7 @@ class HomeFragment : Fragment() {
         usbTile = container.findViewById(R.id.usb_button)
         settingsTile = container.findViewById(R.id.settings_button)
         logTile = container.findViewById(R.id.log_button)
+        cleanTile = container.findViewById(R.id.clean_button)
         wifiTile = container.findViewById(R.id.wifi_button)
         exitButton = container.findViewById(R.id.exit_button)
         appsButton = container.findViewById(R.id.apps_button)
@@ -1909,6 +1911,9 @@ class HomeFragment : Fragment() {
         }
         logTile?.setOnClickListener {
             startActivity(Intent(requireContext(), LogViewActivity::class.java))
+        }
+        cleanTile?.setOnClickListener {
+            startActivity(Intent(requireContext(), MemoryCleanActivity::class.java))
         }
         primaryAction?.setOnClickListener { onPrimaryActionClicked() }
         primaryCancel?.setOnClickListener { onPrimaryCancelClicked() }

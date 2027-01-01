@@ -74,6 +74,7 @@
         tools:targetApi="s" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
     <!-- Lights the screen while a Native AA phone joins (JoinScreenWake): newer Android only lets
          ACQUIRE_CAUSES_WAKEUP turn it on for an app that holds this. -->
     <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
@@ -278,6 +279,11 @@
         <activity
             android:name=".main.LogViewActivity"
             android:label="@string/log_viewer_title"
+            android:theme="@style/AppTheme" />
+
+        <activity
+            android:name=".main.MemoryCleanActivity"
+            android:label="@string/memory_clean_title"
             android:theme="@style/AppTheme" />
 
         <!--

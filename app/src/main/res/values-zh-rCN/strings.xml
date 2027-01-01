@@ -2153,4 +2153,18 @@
     <string name="cp_wireless_fail_auth">iPhone 拒绝了 MFi 认证</string>
     <string name="cp_wireless_fail_ident">iPhone 拒绝了车机识别信息</string>
     <string name="cp_wireless_fail_bluetooth">蓝牙连接已断开（%1$s）</string>
+
+    <!-- Memory clean (CarPlay KitKat) -->
+    <string name="memory_clean_title">内存清理</string>
+    <string name="memory_clean_close">返回</string>
+    <string name="memory_clean_used_line">已用 %1$s / 共 %2$s（%3$d%%）</string>
+    <string name="memory_clean_free_line">当前可用 %1$s · 应用缓存 %2$s</string>
+    <string name="memory_clean_kill_bg">同时结束后台应用（不会结束本应用、蓝牙、电话与系统界面）</string>
+    <string name="memory_clean_action">一键清理内存</string>
+    <string name="memory_clean_idle">点「一键清理内存」清除应用缓存并结束后台应用</string>
+    <string name="memory_clean_running">正在清理…</string>
+    <string name="memory_clean_done">已清理缓存 %1$s，结束后台应用 %2$d 个\n可用内存 %3$s → %4$s</string>
+    <string name="memory_clean_done_cache_only">已清理缓存 %1$s\n可用内存 %2$s → %3$s</string>
+    <string name="memory_clean_failed">清理失败，详见日志</string>
+    <string name="memory_clean_entry_desc">查看内存占用，清理应用缓存并结束后台应用</string>
 </resources>

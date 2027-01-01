@@ -1,5 +1,11 @@
 # Changelog
 
+### 1.0.0.6-test · 测试版 — CarPlay 车机版（Android 4.4.2）
+- 新增「清理内存」界面（`MemoryCleanActivity`）：实时显示系统总内存 / 已用 / 可用与使用率进度条（每 2 秒刷新），提供「一键清理内存」——清理本应用缓存目录（cacheDir / externalCacheDir / codeCacheDir，不碰离线 MFi 身份、配对信息、配置与日志）、按需结束后台应用进程（`KILL_BACKGROUND_PROCESSES`，`MemoryCleanPolicy` 保护本应用自身、蓝牙、电话、SystemUI 与 persistent 进程，避免影响 CarPlay 连接），并显示释放的缓存、结束后台应用数量与清理前后可用内存
+- 首页侧栏新增「内存清理」磁贴（位于「自主模式」与「日志」之间），设置 → 调试新增「内存清理」入口；清理结果同时写入应用日志（`AppLog`）
+- 新增 `utils/MemoryCleaner.kt`（`MemoryStats` / `MemoryCleanResult` / `MemoryCleanPolicy` / `MemoryCleaner`）
+- 版本号 `1.0.0.6`（versionCode 449），可直接覆盖 1.0.0.5（448）
+
 ### 1.0.0.5-test · 测试版 — CarPlay 车机版（Android 4.4.2）
 - 首页无线 CarPlay 卡片新增连接进度显示：监听启动后，卡片副标题随连接阶段实时变化——正在启动无线 CarPlay → 正在准备 Wi-Fi 网络（显示车机热点名）→ 等待 iPhone 连接蓝牙 → iPhone 蓝牙已连接，正在认证 MFi → MFi 认证通过，正在交换识别信息 → 已发送 Wi-Fi 信息，等待 iPhone 加入热点 → iPhone 已加入网络，正在建立 AirPlay 连接（显示 iPhone 地址）→ AirPlay 已连接，正在启动 CarPlay → 已连接，正在投屏；下方详情行显示当前网络（SSID · 本机地址 · 信道）
 - 新增无线 CarPlay 失败/断开提示：MFi 签名方不可用、无可用的 Wi-Fi 网络、启动异常、MFi 认证被拒、识别信息被拒、蓝牙链路断开等，卡片显示「无线 CarPlay 未就绪」并在详情行给出具体原因；会话结束回到等待时副标题恢复为等待蓝牙

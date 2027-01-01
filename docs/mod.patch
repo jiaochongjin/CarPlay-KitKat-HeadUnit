@@ -1,4 +1,685 @@
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/build.gradle.kts carplay-442/app/build.gradle.kts
+diff -ruN a/.github/scripts/dex-api-check.py carplay-442/.github/scripts/dex-api-check.py
+--- a/.github/scripts/dex-api-check.py
++++ /dev/null
+@@ -1,98 +0,0 @@
+-#!/usr/bin/env python3
+-"""Fails when the app's own dex code calls a java.* API newer than minSdk.
+-
+-Lint misses Java 8 members called on Kotlin's mapped collection types (a removeIf on an
+-ArrayList, for example), so this reads the built APK instead of the source.
+-Usage: dex-api-check.py APK API_VERSIONS_XML DEXDUMP MIN_SDK BASELINE [--write-baseline]
+-"""
+-import re
+-import subprocess
+-import sys
+-import tempfile
+-import xml.etree.ElementTree as ET
+-import zipfile
+-
+-OWN = "Lcom/andrerinas/"
+-REF = re.compile(r"\|[0-9a-f]+: (?:invoke-[a-z/-]+|new-instance|new-array|const-class|check-cast|instance-of|[si](?:get|put)[a-z-]*) [^L]*(L(?:java|javax)/[^;]+);(?:\.([^:\s]+):(\S+))?")
+-METHOD = re.compile(r"\|\[[0-9a-f]+\] (\S+)$")
+-
+-
+-def level(value):
+-    # Newer API databases write minor levels such as "37.0"; only the major level matters here.
+-    return int(str(value).split(".")[0])
+-
+-
+-def load_api(path):
+-    classes = {}
+-    for c in ET.parse(path).getroot().iter("class"):
+-        since = level(c.get("since", "1"))
+-        members = {m.get("name"): level(m.get("since", since)) for m in c if m.tag in ("method", "field")}
+-        supers = [e.get("name") for e in c if e.tag in ("extends", "implements")]
+-        classes[c.get("name")] = (since, members, supers)
+-    return classes
+-
+-
+-def member_since(classes, cls, sig, seen=None):
+-    seen = seen if seen is not None else set()
+-    if cls in seen or cls not in classes:
+-        return None
+-    seen.add(cls)
+-    _, members, supers = classes[cls]
+-    if sig in members:
+-        return members[sig]
+-    found = [s for s in (member_since(classes, p, sig, seen) for p in supers) if s is not None]
+-    return min(found) if found else None
+-
+-
+-def scan(apk, dexdump):
+-    hits = set()
+-    with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(apk) as z:
+-        for name in sorted(n for n in z.namelist() if re.fullmatch(r"classes\d*\.dex", n)):
+-            path = z.extract(name, tmp)
+-            out = subprocess.run([dexdump, "-d", path], capture_output=True, check=True).stdout.decode("utf-8", "replace")
+-            caller = None
+-            for line in out.splitlines():
+-                m = METHOD.search(line)
+-                if m:
+-                    caller = m.group(1)
+-                    continue
+-                if caller and caller.startswith(OWN[1:].replace("/", ".")):
+-                    i = REF.search(line)
+-                    if i:
+-                        name, desc = i.group(2) or "", i.group(3) or ""
+-                        sig = name + desc if desc.startswith("(") else name
+-                        hits.add((caller, i.group(1)[1:], sig))
+-    return hits
+-
+-
+-def main():
+-    apk, api_xml, dexdump, min_sdk, baseline = sys.argv[1:6]
+-    min_sdk = int(min_sdk)
+-    classes = load_api(api_xml)
+-    found = []
+-    for caller, cls, sig in sorted(scan(apk, dexdump)):
+-        if cls not in classes:
+-            continue
+-        # A member is usable only when its receiver class exists too.
+-        since = max(classes[cls][0], (member_since(classes, cls, sig) or 0) if sig else 0)
+-        if since > min_sdk:
+-            target = f"{cls}.{sig}" if sig else cls
+-            found.append(f"API {since}: {caller} -> {target}")
+-    if "--write-baseline" in sys.argv:
+-        with open(baseline, "w") as f:
+-            f.write("\n".join(found) + "\n")
+-        print(f"Wrote {len(found)} entries to {baseline}")
+-        return 0
+-    try:
+-        known = set(open(baseline).read().splitlines())
+-    except FileNotFoundError:
+-        known = set()
+-    new = [f for f in found if f not in known]
+-    print(f"{len(found)} java.* calls above API {min_sdk}; {len(found) - len(new)} in the baseline.")
+-    for f in new:
+-        print(f"::error::{f}")
+-    return 1 if new else 0
+-
+-
+-if __name__ == "__main__":
+-    sys.exit(main())
+diff -ruN a/.github/scripts/emulator-smoke.sh carplay-442/.github/scripts/emulator-smoke.sh
+--- a/.github/scripts/emulator-smoke.sh
++++ /dev/null
+@@ -1,55 +0,0 @@
+-#!/usr/bin/env bash
+-# Installs the debug APK on the running emulator, starts the main screen and then the
+-# projection screen. Fails if the app crashes, the projection screen does not load, or a class
+-# or method is missing on this API level.
+-set -u
+-PKG=com.andrerinas.headunitrevived
+-OUT=${SMOKE_OUT:-smoke}
+-mkdir -p "$OUT"
+-api=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
+-echo "Emulator API level: $api"
+-
+-apk=$(ls apk/*.apk | head -n 1)
+-adb install -r "$apk" > "$OUT/install.txt" 2>&1
+-cat "$OUT/install.txt"
+-if ! grep -q Success "$OUT/install.txt"; then
+-  echo "::error::API $api: install failed"
+-  exit 1
+-fi
+-
+-adb logcat -c
+-# A crash at start-up can leave "am start -W" waiting for a launch that never ends.
+-if ! timeout 60 adb shell am start -W -n "$PKG/com.andrerinas.openheadunit.main.MainActivity" > "$OUT/start.txt" 2>&1; then
+-  echo "am start did not finish within 60 s" >> "$OUT/start.txt"
+-fi
+-cat "$OUT/start.txt"
+-sleep 30
+-# Needs no phone: the screen loads its layout, finds no session and goes back to the home screen.
+-# It leaves before it is drawn, so "am start -W" would wait for nothing.
+-adb shell am start -n "$PKG/com.andrerinas.openheadunit.aap.AapProjectionActivity" > "$OUT/projection.txt" 2>&1
+-cat "$OUT/projection.txt"
+-sleep 10
+-adb logcat -d -v threadtime > "$OUT/logcat.txt"
+-adb shell ps > "$OUT/ps.txt"
+-
+-status=0
+-if grep -nE "FATAL EXCEPTION|NoSuchMethodError|NoClassDefFoundError|NoSuchFieldError|VerifyError|UnsatisfiedLinkError|ClassNotFoundException" "$OUT/logcat.txt" > "$OUT/faults.txt"; then
+-  echo "::error::API $api: the app logged a crash or a missing API"
+-  head -n 40 "$OUT/faults.txt"
+-  status=1
+-fi
+-if ! grep -q "AapProjectionActivity: opened with no session" "$OUT/logcat.txt"; then
+-  echo "::error::API $api: the projection screen did not load"
+-  status=1
+-fi
+-if ! grep -q "$PKG" "$OUT/ps.txt"; then
+-  echo "::error::API $api: the app process is not running after both screens were started"
+-  status=1
+-fi
+-
+-{
+-  echo "### API $api start-up smoke"
+-  if [ "$status" -eq 0 ]; then echo "Passed: the app started, the projection screen loaded, and no crash was logged."; else echo "Failed: see the errors above and the logs in the artifact."; fi
+-  if [ -s "$OUT/faults.txt" ]; then echo '```'; head -n 20 "$OUT/faults.txt"; echo '```'; fi
+-} >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+-exit "$status"
+diff -ruN a/.github/workflows/README.md carplay-442/.github/workflows/README.md
+--- a/.github/workflows/README.md
++++ /dev/null
+@@ -1,96 +0,0 @@
+-# Continuous Integration
+-
+-## `android-ci.yml` — Android CI
+-
+-Runs on every pull request and on pushes to `main`. The jobs run in parallel:
+-
+-| Check                         | What it does                                                                                                                                         | Intended to block? |
+-| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------: |
+-| **Build (github debug)**      | `./gradlew :app:assembleGithubDebug` — compiles the app (including native code and the `:contract` module) and uploads the debug APK as an artifact. |        Yes         |
+-| **Unit tests (github debug)** | Runs `./gradlew :app:testGithubDebugUnitTest`, then the connection lifecycle harness. Failing tests show as PR annotations. Uploads JVM reports and harness diagnostics.                   |        Yes         |
+-| **Lint (old Android APIs, format strings)** | `./gradlew :app:lintGithubDebug -PlintGate`: runs only the API level, format string and new-Android crash checks listed in `app/build.gradle.kts`, and fails on a finding not in `app/lint-baseline-gate.xml`. | Yes |
+-| **Source checks (workflows, generated protobuf)** | `actionlint` and `zizmor` on `.github/workflows` (`.github/zizmor.yml` accepts actions pinned to tags), then protoc 25.1 on each `.proto`, failing if the committed Java in `aap/protocol/proto` changes. Seconds, no Gradle. | Yes |
+-| **Dex API check (java.* above minSdk)** | After Build, reads the APK's dex and fails on a call from `com.andrerinas` code to a `java.*` API newer than minSdk 16 that `app/dex-api-baseline.txt` does not list. Seconds. | Yes |
+-| **Start-up on API 16, 19, 21, 23** | After Build, installs its APK on an x86 emulator per level, starts it and opens the projection screen with no phone. Fails on a crash or a missing class, method or native library in logcat, if the projection screen does not load, or if the process is gone at the end. | Yes |
+-
+-"Intended to block" reflects the design; a failing check only actually
+-prevents merge once the [branch-protection rule](#branch-protection) below is
+-configured.
+-
+-The build is **debug, unsigned, and uses no repository secrets**, so it runs
+-unchanged on pull requests opened from forks.
+-
+-### Branch protection
+-
+-To make CI enforce quality on `main`, add a branch-protection rule requiring
+-these status checks:
+-
+-- `Build (github debug)`
+-- `Unit tests (github debug)`
+-- `Source checks (workflows, generated protobuf)`
+-- `Dex API check (java.* above minSdk)`
+-- `Start-up on API 16`, `Start-up on API 19`, `Start-up on API 21`, `Start-up on API 23`
+-- `Lint (old Android APIs, format strings)`
+-
+-### Notes
+-
+-- **Connection lifecycle harness.** After Gradle populates the Kotlin dependency cache,
+-  `python3 app/src/test/host-connection/run.py` checks connection retirement, USB races
+-  and Self launch ownership without a device. Failure fails the unit-test job; the
+-  `host-connection-diagnostics` artifact includes the log, extracted sources and metadata.
+-  Gradle alone does not invoke this harness.
+-- **`github` flavor only.** CI builds the `github` flavor. The `playstore`
+-  flavor also builds (`./gradlew :app:assemblePlaystoreDebug`); it is simply
+-  not part of the CI job yet.
+-- **`main` may show red** on `Build`/`Unit tests` until the known
+-  `SettingsFragment.kt:767` smart-cast compile error (issue #659) is fixed.
+-  This is expected, not a CI misconfiguration.
+-- **Lint gate.** A full lint run stays advisory (`abortOnError = false`). The
+-  CI job passes `-PlintGate`, which narrows lint to two groups of checks and
+-  makes them fail the build:
+-  - Old Android: `NewApi` and `InlinedApi` against minSdk 16, and the two
+-    format string checks.
+-  - New Android, from targetSdk 36: Bluetooth and other runtime permissions,
+-    receiver and `PendingIntent` flags, implicit intents, and the foreground
+-    service and exact alarm permissions.
+-
+-  Core library desugaring is on, so Java 8 library calls such as `removeIf`,
+-  `Map.forEach` and `java.time` work on every level, and lint does not flag
+-  them. Calls the desugared library does not cover still crash below their
+-  level. Lint misses some of those, for example a
+-  member called on a Kotlin collection type. The dex API check covers that gap
+-  for `java.*`. Lint stays the check for `android.*`, where it understands
+-  `SDK_INT` guards. A helper that checks `SDK_INT` needs
+-  `@ChecksSdkIntAtLeast`, or lint does not see the guard. Findings that
+-  already exist are in `app/lint-baseline-gate.xml`; fix one and lint reports
+-  it as fixed. The 23 `home_page_position` entries are a lint error: both
+-  arguments are `Int`. To rebuild the baseline, delete the file and run the
+-  gate twice locally. The three Fragment checks stay disabled, as explained in
+-  `app/build.gradle.kts`.
+-- **Toolchain:** Temurin JDK 21, plus the pinned NDK `29.0.14206865` and
+-  CMake `3.22.1` installed via `sdkmanager`. The
+-  `sdkmanager` install is retried up to three times because its downloads
+-  occasionally arrive corrupt on GitHub-hosted runners.
+-- **Action pinning:** all actions (GitHub first-party and third-party alike)
+-  are pinned to major-version tags. Maintainers who want stricter supply-chain
+-  hygiene can repin them to full commit SHAs and drop the `ref-pin` policy in
+-  `.github/zizmor.yml`. Dependabot (`.github/dependabot.yml`) opens one grouped
+-  PR a month when an action has a newer tag. Every checkout sets
+-  `persist-credentials: false`, so no later step can read the token from disk.
+-- **Emulator start-up.** Robolectric runs API 23 and up only, so these jobs
+-  are the one check on the old versions minSdk 16 allows. They cover start-up
+-  and the opening of the projection screen only, as the app has no instrumented tests. Dalvik's "Could not find
+-  method" lines on old levels are normal for guarded calls and do not fail the
+-  job. The script is `.github/scripts/emulator-smoke.sh`; logs upload as
+-  `smoke-api-<level>`.
+-- **Robolectric jars.** Robolectric fetches its Android jars from Maven
+-  Central at test time into `~/.m2`, which `setup-gradle` does not cache. A
+-  failed fetch fails whole test classes ("classMethod FAILED" with an
+-  `IOException` in `MavenArtifactFetcher`), so the unit-test job caches them.
+-- **Dex API check.** `.github/scripts/dex-api-check.py` runs `dexdump` on the
+-  APK and looks up each `java.*` class, method and field our code uses in the
+-  SDK's `api-versions.xml`, through superclasses and interfaces. A member
+-  counts only from the level where its receiver class exists. Desugared calls
+-  go to `j$.*` classes, so the check does not see them. The baseline
+-  lists the calls that exist today. To rebuild it, run the script with
+-  `--write-baseline`.
+diff -ruN a/.github/workflows/android-ci.yml carplay-442/.github/workflows/android-ci.yml
+--- a/.github/workflows/android-ci.yml
++++ /dev/null
+@@ -1,316 +0,0 @@
+-name: Android CI
+-
+-on:
+-  pull_request:
+-  push:
+-    branches: [main]
+-
+-# Cancel superseded runs on the same ref (e.g. a new push to an open PR).
+-concurrency:
+-  group: ci-${{ github.ref }}
+-  cancel-in-progress: true
+-
+-# Read-only; this workflow needs no write scopes and touches no secrets,
+-# so it runs unchanged on pull requests opened from forks.
+-permissions:
+-  contents: read
+-
+-jobs:
+-  build:
+-    name: Build (github debug)
+-    runs-on: ubuntu-latest
+-    steps:
+-      - name: Checkout
+-        uses: actions/checkout@v7
+-        with:
+-          persist-credentials: false
+-
+-      - name: Set up JDK 21
+-        uses: actions/setup-java@v6
+-        with:
+-          distribution: temurin
+-          java-version: "21"
+-
+-      - name: Set up Android SDK
+-        uses: android-actions/setup-android@v4
+-        with:
+-          packages: ''
+-
+-      # NDK/CMake versions are pinned in app/build.gradle.kts; install the
+-      # exact versions rather than relying on whatever the runner ships.
+-      # Retried because sdkmanager downloads occasionally arrive corrupt
+-      # ("Error on ZipFile unknown archive") on GitHub-hosted runners.
+-      - name: Install pinned NDK and CMake
+-        run: |
+-          for attempt in 1 2 3; do
+-            sdkmanager "ndk;29.0.14206865" "cmake;3.22.1" && exit 0
+-            echo "sdkmanager attempt $attempt failed; retrying in 15s..." >&2
+-            sleep 15
+-          done
+-          echo "sdkmanager failed after 3 attempts" >&2
+-          exit 1
+-
+-      - name: Set up Gradle
+-        uses: gradle/actions/setup-gradle@v6
+-
+-      # github flavor only: the playstore flavor cannot compile because
+-      # VpnControl.kt lives solely in app/src/github. When that source-set
+-      # split is fixed, add an assemblePlaystoreDebug build here.
+-      - name: Assemble github debug APK
+-        run: ./gradlew :app:assembleGithubDebug --stacktrace
+-
+-      - name: Upload debug APK
+-        if: always()
+-        uses: actions/upload-artifact@v7
+-        with:
+-          name: app-github-debug-apk
+-          path: app/build/outputs/apk/github/debug/*.apk
+-          if-no-files-found: warn
+-
+-  unit-test:
+-    name: Unit tests (github debug)
+-    runs-on: ubuntu-latest
+-    steps:
+-      - name: Checkout
+-        uses: actions/checkout@v7
+-        with:
+-          persist-credentials: false
+-
+-      - name: Set up JDK 21
+-        uses: actions/setup-java@v6
+-        with:
+-          distribution: temurin
+-          java-version: "21"
+-
+-      - name: Set up Android SDK
+-        uses: android-actions/setup-android@v4
+-        with:
+-          packages: ''
+-
+-      - name: Set up Gradle
+-        uses: gradle/actions/setup-gradle@v6
+-
+-      # Robolectric fetches its Android jars (about 560 MB for SDK 28, 30, 34 and 35) from
+-      # Maven Central at test time, into ~/.m2, which setup-gradle does not cache. A failed
+-      # fetch fails whole test classes, so keep them between runs.
+-      - name: Cache Robolectric Android jars
+-        uses: actions/cache@v6
+-        with:
+-          path: ~/.m2/repository/org/robolectric
+-          key: robolectric-${{ hashFiles('app/build.gradle.kts', 'app/src/test/resources/robolectric.properties') }}
+-          restore-keys: robolectric-
+-
+-      - name: Run unit tests
+-        run: ./gradlew :app:testGithubDebugUnitTest --stacktrace
+-
+-      # Gradle populates the Kotlin compiler/runtime cache used by this host harness.
+-      # Explicit bash preserves a Python failure through tee, so this check fails too.
+-      - name: Run connection lifecycle harness
+-        shell: bash
+-        timeout-minutes: 5
+-        run: |
+-          mkdir -p build
+-          python3 -u app/src/test/host-connection/run.py 2>&1 | tee build/host-connection.log
+-
+-      - name: Upload connection lifecycle diagnostics
+-        if: always()
+-        uses: actions/upload-artifact@v7
+-        with:
+-          name: host-connection-diagnostics
+-          path: |
+-            build/host-connection.log
+-            build/host-connection/**/*.json
+-            build/host-connection/**/*.kt
+-          if-no-files-found: ignore
+-
+-      # annotate_only writes annotations and a job summary without a check run, so it
+-      # needs no write token and works on pull requests from forks.
+-      - name: Annotate failing tests
+-        if: ${{ !cancelled() }}
+-        uses: mikepenz/action-junit-report@v6
+-        with:
+-          report_paths: app/build/test-results/testGithubDebugUnitTest/*.xml
+-          annotate_only: true
+-          detailed_summary: true
+-          include_passed: false
+-
+-      - name: Upload unit test report
+-        if: always()
+-        uses: actions/upload-artifact@v7
+-        with:
+-          name: unit-test-report
+-          path: |
+-            app/build/reports/tests/testGithubDebugUnitTest
+-            app/build/test-results/testGithubDebugUnitTest
+-          if-no-files-found: warn
+-
+-  source-checks:
+-    name: Source checks (workflows, generated protobuf)
+-    runs-on: ubuntu-latest
+-    steps:
+-      - name: Checkout
+-        uses: actions/checkout@v7
+-        with:
+-          persist-credentials: false
+-
+-      # actionlint checks syntax, expressions and run scripts; zizmor checks security.
+-      # Both are pinned, and actionlint's download is checked against its release checksum.
+-      - name: actionlint
+-        run: |
+-          curl -sSLo actionlint.tgz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+-          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tgz" | sha256sum -c -
+-          tar xzf actionlint.tgz actionlint
+-          ./actionlint -color
+-
+-      - name: zizmor
+-        if: ${{ !cancelled() }}
+-        run: pipx run zizmor==1.33.1 --offline --format github .github/workflows
+-
+-      # The build does not run protoc: the Java is committed, so a .proto edit needs a
+-      # regeneration with protoc 25.1 in the same commit. This job redoes it and fails on any diff.
+-      - name: Regenerate with protoc 25.1
+-        if: ${{ !cancelled() }}
+-        run: |
+-          curl -sSLo protoc.zip https://github.com/protocolbuffers/protobuf/releases/download/v25.1/protoc-25.1-linux-x86_64.zip
+-          echo "ed8fca87a11c888fed329d6a59c34c7d436165f662a2c875246ddb1ac2b6dd50  protoc.zip" | sha256sum -c -
+-          unzip -q protoc.zip -d "$RUNNER_TEMP/protoc"
+-          cd app/src/main/proto
+-          for f in *.proto; do "$RUNNER_TEMP/protoc/bin/protoc" "$f" --java_out=../java/; done
+-
+-      - name: Fail on protobuf drift
+-        if: ${{ !cancelled() }}
+-        run: |
+-          if ! git diff --quiet -- app/src/main/java; then
+-            {
+-              echo "### Generated protobuf Java does not match the .proto files"
+-              echo "Run protoc 25.1 on each changed .proto (see app/src/main/proto/gen.sh) and commit the result."
+-              echo '```'
+-              git diff --stat -- app/src/main/java
+-              echo '```'
+-            } >> "$GITHUB_STEP_SUMMARY"
+-            git diff --stat -- app/src/main/java
+-            echo "::error::Generated protobuf Java is out of date with app/src/main/proto"
+-            exit 1
+-          fi
+-
+-  lint-gate:
+-    name: Lint (old Android APIs, format strings)
+-    runs-on: ubuntu-latest
+-    steps:
+-      - name: Checkout
+-        uses: actions/checkout@v7
+-        with:
+-          persist-credentials: false
+-
+-      - name: Set up JDK 21
+-        uses: actions/setup-java@v6
+-        with:
+-          distribution: temurin
+-          java-version: "21"
+-
+-      - name: Set up Android SDK
+-        uses: android-actions/setup-android@v4
+-        with:
+-          packages: ''
+-
+-      - name: Set up Gradle
+-        uses: gradle/actions/setup-gradle@v6
+-
+-      # -PlintGate runs NewApi, InlinedApi, StringFormatMatches and StringFormatInvalid only,
+-      # and fails on any finding not in app/lint-baseline-gate.xml (see app/build.gradle.kts).
+-      - name: Run lint gate
+-        run: ./gradlew :app:lintGithubDebug -PlintGate --stacktrace
+-
+-      - name: Summarise new findings
+-        if: ${{ failure() }}
+-        run: |
+-          {
+-            echo "### New lint findings"
+-            echo "A call above minSdk 16 crashes old units; guard it with Build.VERSION.SDK_INT or use an older API."
+-            echo '```'
+-            grep -E "Error: " app/build/reports/lint-results-githubDebug.txt | head -n 50 || true
+-            echo '```'
+-          } >> "$GITHUB_STEP_SUMMARY"
+-
+-      - name: Upload lint report
+-        if: ${{ !cancelled() }}
+-        uses: actions/upload-artifact@v7
+-        with:
+-          name: lint-gate-report
+-          path: app/build/reports/lint-results-githubDebug.*
+-          if-no-files-found: ignore
+-
+-  dex-api-check:
+-    name: Dex API check (java.* above minSdk)
+-    needs: build
+-    runs-on: ubuntu-latest
+-    steps:
+-      - name: Checkout
+-        uses: actions/checkout@v7
+-        with:
+-          persist-credentials: false
+-
+-      - name: Download debug APK
+-        uses: actions/download-artifact@v8
+-        with:
+-          name: app-github-debug-apk
+-          path: apk
+-
+-      # Lint misses Java 8 members called on Kotlin collection types, such as removeIf on an
+-      # ArrayList. This reads the built dex and fails on a java.* call above minSdk 16 that
+-      # app/dex-api-baseline.txt does not list. Uses the runner's newest SDK tools.
+-      - name: Check java.* calls against minSdk 16
+-        run: |
+-          dexdump="$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/dexdump | sort -V | tail -n 1)"
+-          api="$(printf '%s\n' "$ANDROID_HOME"/platforms/android-*/data/api-versions.xml | sort -V | tail -n 1)"
+-          echo "Using $dexdump and $api"
+-          python3 -I .github/scripts/dex-api-check.py apk/*.apk "$api" "$dexdump" 16 app/dex-api-baseline.txt
+-
+-  emulator-smoke:
+-    name: Start-up on API ${{ matrix.api-level }}
+-    needs: build
+-    runs-on: ubuntu-latest
+-    timeout-minutes: 30
+-    strategy:
+-      fail-fast: false
+-      matrix:
+-        api-level: [16, 19, 21, 23]
+-    steps:
+-      - name: Checkout
+-        uses: actions/checkout@v7
+-        with:
+-          persist-credentials: false
+-
+-      - name: Download debug APK
+-        uses: actions/download-artifact@v8
+-        with:
+-          name: app-github-debug-apk
+-          path: apk
+-
+-      - name: Enable KVM
+-        run: |
+-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+-          sudo udevadm control --reload-rules
+-          sudo udevadm trigger --name-match=kvm
+-
+-      # Robolectric runs API 23 and up only, so this is the one check on the old versions
+-      # minSdk 16 allows. Animations stay on: the runner turns them off through
+-      # "settings put global", which API 16 does not have.
+-      - name: Start the app on the emulator
+-        uses: ReactiveCircus/android-emulator-runner@v2
+-        with:
+-          api-level: ${{ matrix.api-level }}
+-          target: default
+-          arch: x86
+-          disable-animations: false
+-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+-          script: bash .github/scripts/emulator-smoke.sh
+-
+-      - name: Upload smoke logs
+-        if: ${{ !cancelled() }}
+-        uses: actions/upload-artifact@v7
+-        with:
+-          name: smoke-api-${{ matrix.api-level }}
+-          path: smoke/
+-          if-no-files-found: warn
+-          retention-days: 14
+diff -ruN a/.github/workflows/build-debug-apk.yml carplay-442/.github/workflows/build-debug-apk.yml
+--- a/.github/workflows/build-debug-apk.yml
++++ /dev/null
+@@ -1,52 +0,0 @@
+-name: Build Debug APK
+-
+-on:
+-  push:
+-    branches: [main]
+-  workflow_dispatch:
+-
+-permissions:
+-  contents: read
+-
+-concurrency:
+-  group: ${{ github.workflow }}-${{ github.ref }}
+-  cancel-in-progress: true
+-
+-jobs:
+-  build:
+-    name: Assemble github debug APK
+-    runs-on: ubuntu-latest
+-
+-    steps:
+-      - name: Checkout
+-        uses: actions/checkout@v7
+-        with:
+-          persist-credentials: false
+-
+-      - name: Set up JDK 17
+-        uses: actions/setup-java@v6
+-        with:
+-          distribution: temurin
+-          java-version: "17"
+-          cache: gradle
+-
+-      - name: Set up Android SDK
+-        uses: android-actions/setup-android@v4
+-        with:
+-          packages: ''
+-
+-      - name: Install required SDK packages
+-        run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+-
+-      - name: Grant execute permission for gradlew
+-        run: chmod +x ./gradlew
+-
+-      - name: Build debug APK
+-        run: ./gradlew :app:assembleGithubDebug --no-daemon --stacktrace
+-
+-      - name: Upload debug APK
+-        uses: actions/upload-artifact@v7
+-        with:
+-          name: open-headunit-github-debug
+-          path: app/build/outputs/apk/github/debug/*.apk
+-          if-no-files-found: error
+diff -ruN a/.github/workflows/close-inactive-issues.yml carplay-442/.github/workflows/close-inactive-issues.yml
+--- a/.github/workflows/close-inactive-issues.yml
++++ /dev/null
+@@ -1,40 +0,0 @@
+-name: "Close Inactive Issues"
+-
+-on:
+-  schedule:
+-    # Runs every day at 01:30 UTC
+-    - cron: "30 1 * * *"
+-  workflow_dispatch: # Allows manual trigger from the GitHub Actions tab
+-
+-permissions:
+-  issues: write
+-  pull-requests: write
+-
+-jobs:
+-  stale:
+-    runs-on: ubuntu-latest
+-    steps:
+-      - uses: actions/stale@v11
+-        with:
+-          repo-token: ${{ secrets.GITHUB_TOKEN }}
+-          
+-          # Issues configuration
+-          days-before-issue-stale: 30
+-          days-before-issue-close: 7
+-          stale-issue-label: "stale"
+-          stale-issue-message: >
+-            This issue has been automatically marked as stale because it has not had
+-            recent activity for 30 days. It will be closed in 7 days if no further activity occurs.
+-            If this issue is still relevant or if you have additional details (such as updated logs),
+-            please leave a comment.
+-          close-issue-message: >
+-            This issue was automatically closed due to inactivity.
+-            If you are still experiencing this problem, feel free to open a new issue with fresh logs.
+-          exempt-issue-labels: "pinned,security,feature,enhancement"
+-
+-          # Pull Requests configuration (disabled by default to avoid accidentally closing PRs)
+-          days-before-pr-stale: -1
+-          days-before-pr-close: -1
+-
+-          # Limit per run to avoid hitting API rate limits
+-          operations-per-run: 50
+diff -ruN a/app/build.gradle.kts carplay-442/app/build.gradle.kts
 --- a/app/build.gradle.kts
 +++ carplay-442/app/build.gradle.kts
 @@ -93,11 +93,16 @@
@@ -16,15 +697,23 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
 +        // 1.0.0.1：默认无线链路改为车机热点（NAMED_NETWORK），默认热点名称 ca / 密码 123456789。
 +        // 1.0.0.2：修复二次连接失败（内置离线身份自检/自愈、无线音频延迟表补全、重装后蓝牙 MAC 保持稳定）。
 +        // 1.0.0.3：车机在 iPhone CarPlay 中显示的名称不再写死 Open Headunit，跟随「显示名称」设置，默认应用名 CarPlay 车机版。
-+        versionCode = 448
-+        versionName = "1.0.0.5"
++        versionCode = 449
++        versionName = "1.0.0.6"
          setProperty("archivesBaseName", "${applicationId}_${versionName}")
          testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
          multiDexEnabled = true
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/AndroidManifest.xml carplay-442/app/src/main/AndroidManifest.xml
+diff -ruN a/app/src/main/AndroidManifest.xml carplay-442/app/src/main/AndroidManifest.xml
 --- a/app/src/main/AndroidManifest.xml
 +++ carplay-442/app/src/main/AndroidManifest.xml
-@@ -275,6 +275,11 @@
+@@ -74,6 +74,7 @@
+         tools:targetApi="s" />
+     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+     <uses-permission android:name="android.permission.WAKE_LOCK" />
++    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+     <!-- Lights the screen while a Native AA phone joins (JoinScreenWake): newer Android only lets
+          ACQUIRE_CAUSES_WAKEUP turn it on for an app that holds this. -->
+     <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
+@@ -275,6 +276,16 @@
              android:windowSoftInputMode="stateHidden|adjustResize"
              android:theme="@style/AppTheme" />
  
@@ -33,10 +722,15 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
 +            android:label="@string/log_viewer_title"
 +            android:theme="@style/AppTheme" />
 +
++        <activity
++            android:name=".main.MemoryCleanActivity"
++            android:label="@string/memory_clean_title"
++            android:theme="@style/AppTheme" />
++
          <!--
              taskAffinity/excludeFromRecents: the first-run wizard lives in a task of its own. The
              main screen is singleTask, so any Home intent (picking this app as home from the
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/App.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/App.kt
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/App.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/App.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/App.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/App.kt
 @@ -20,6 +20,7 @@
@@ -74,8 +768,8 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          // Sync auto-start settings to device-protected storage so that
          // BootCompleteReceiver, UsbAttachedActivity, and AutoStartReceiver
          // can read them during locked boot (before user unlock)
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayBundledIdentity.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayBundledIdentity.kt
---- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayBundledIdentity.kt
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayBundledIdentity.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayBundledIdentity.kt
+--- /dev/null
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayBundledIdentity.kt
 @@ -0,0 +1,76 @@
 +package com.andrerinas.openheadunit.connection.carplaynative
@@ -154,7 +848,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
 +        null
 +    }
 +}
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeActivity.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeActivity.kt
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeActivity.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeActivity.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeActivity.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeActivity.kt
 @@ -3,6 +3,8 @@
@@ -214,7 +908,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      private fun dispatchCarPlayKey(keyCode: Int, isDown: Boolean): Boolean {
          val btLink = App.provide(this).commManager.btMediaLinkForKeys()
          val report = CarPlayHidInput.reportForKey(
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeAndroid.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeAndroid.kt
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeAndroid.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeAndroid.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeAndroid.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeAndroid.kt
 @@ -172,7 +172,7 @@
@@ -226,7 +920,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
              displaySize = { com.andrerinas.openheadunit.utils.CarPlayScreenSize.display(context, app.settings) },
              densityDpi = { metrics.densityDpi },
              options = { optionsFor(context, app.settings) },
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeInfo.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeInfo.kt
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeInfo.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeInfo.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeInfo.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/CarPlayNativeInfo.kt
 @@ -1,5 +1,8 @@
@@ -271,7 +965,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          const val MIN_FPS = 15
          const val MAX_FPS = 60
  
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt
 @@ -124,7 +124,6 @@
@@ -340,7 +1034,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          val is48 = entertainmentRate == 48000
          val pcmVoice = 0x3fcL
          val pcm = pcmVoice or (if (is48) 0xc000L else 0xc00L)
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLink.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLink.kt
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLink.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLink.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLink.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLink.kt
 @@ -3,14 +3,14 @@
@@ -361,7 +1055,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
  
          fun byIdOrDefault(id: Int): CarPlayWirelessLink = entries.firstOrNull { it.id == id } ?: DEFAULT
      }
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessManager.kt
 @@ -10,9 +10,11 @@
@@ -685,8 +1379,8 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          private var lastStartSentMs = 0L
  
          private fun sendStartWirelessSession(force: Boolean = false) {
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgress.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgress.kt
---- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgress.kt
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgress.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgress.kt
+--- /dev/null
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgress.kt
 @@ -0,0 +1,80 @@
 +package com.andrerinas.openheadunit.connection.carplaynative.wireless
@@ -769,7 +1463,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
 +        _progress.value = null
 +    }
 +}
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilter.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilter.kt
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilter.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilter.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilter.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilter.kt
 @@ -21,6 +21,9 @@
@@ -782,7 +1476,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          Entry(deviceClass = 255, subclass = 255, protocol = 0),
          Entry(deviceClass = 255, subclass = 66, protocol = 1),
          Entry(deviceClass = 6, subclass = 1, protocol = 1),
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/main/HomeFragment.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/HomeFragment.kt
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/main/HomeFragment.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/HomeFragment.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/main/HomeFragment.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/HomeFragment.kt
 @@ -38,6 +38,7 @@
@@ -793,23 +1487,25 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
  import com.andrerinas.openheadunit.connection.wifi.direct.WifiBandCapability
  import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.DriverCandidatePolicy
  import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.WakeBackoffs
-@@ -124,6 +125,7 @@
+@@ -124,6 +125,8 @@
      private lateinit var selfModeTile: View
      private lateinit var usbTile: View
      private lateinit var settingsTile: View
 +    private var logTile: View? = null
++    private var cleanTile: View? = null
      private lateinit var wifiTile: View
      private lateinit var exitButton: View
      private lateinit var appsButton: View
-@@ -230,6 +232,7 @@
+@@ -230,6 +233,8 @@
          selfModeTile = container.findViewById(R.id.self_mode_button)
          usbTile = container.findViewById(R.id.usb_button)
          settingsTile = container.findViewById(R.id.settings_button)
 +        logTile = container.findViewById(R.id.log_button)
++        cleanTile = container.findViewById(R.id.clean_button)
          wifiTile = container.findViewById(R.id.wifi_button)
          exitButton = container.findViewById(R.id.exit_button)
          appsButton = container.findViewById(R.id.apps_button)
-@@ -319,6 +322,13 @@
+@@ -319,6 +324,13 @@
              }
          }
  
@@ -823,7 +1519,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          mainViewModel.usbDevices.observe(viewLifecycleOwner) { renderHome() }
          mainViewModel.homePressed.observe(viewLifecycleOwner) { showFirstPage(animate = isResumed) }
  
-@@ -562,7 +572,8 @@
+@@ -562,7 +574,8 @@
          HomeUiHelper.applyBar(ctx, root, appSettings, barConnections, palette, decision.tiles)
          HomeUiHelper.applyPrimaryCard(
              ctx, root, appSettings, decision, usbPhone?.let { phoneName(it) }, reconnectSecondsLeft, palette,
@@ -833,18 +1529,21 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          )
          HomeUiHelper.fitDriverBar(root, appSettings.homeButtonScalePercent)
          val waiting = homeWifiStatus?.isWaitingForHotspot == true
-@@ -1896,6 +1907,9 @@
+@@ -1896,6 +1909,12 @@
          settingsTile.setOnClickListener {
              startActivity(Intent(requireContext(), SettingsActivity::class.java))
          }
 +        logTile?.setOnClickListener {
 +            startActivity(Intent(requireContext(), LogViewActivity::class.java))
 +        }
++        cleanTile?.setOnClickListener {
++            startActivity(Intent(requireContext(), MemoryCleanActivity::class.java))
++        }
          primaryAction?.setOnClickListener { onPrimaryActionClicked() }
          primaryCancel?.setOnClickListener { onPrimaryCancelClicked() }
          favoriteSlots.forEachIndexed { slot, slotView ->
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/main/LogViewActivity.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/LogViewActivity.kt
---- a/app/src/main/java/com/andrerinas/openheadunit/main/LogViewActivity.kt
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/main/LogViewActivity.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/LogViewActivity.kt
+--- /dev/null
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/LogViewActivity.kt
 @@ -0,0 +1,115 @@
 +package com.andrerinas.openheadunit.main
@@ -962,13 +1661,164 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
 +        private const val COPY_LINES = 600
 +    }
 +}
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/main/MemoryCleanActivity.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/MemoryCleanActivity.kt
+--- /dev/null
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/MemoryCleanActivity.kt
+@@ -0,0 +1,136 @@
++package com.andrerinas.openheadunit.main
++
++import android.os.Bundle
++import android.os.Handler
++import android.os.Looper
++import android.widget.Button
++import android.widget.CheckBox
++import android.widget.ProgressBar
++import android.widget.TextView
++import com.andrerinas.openheadunit.R
++import com.andrerinas.openheadunit.app.BaseActivity
++import com.andrerinas.openheadunit.utils.AppLog
++import com.andrerinas.openheadunit.utils.MemoryCleanResult
++import com.andrerinas.openheadunit.utils.MemoryCleaner
++import com.andrerinas.openheadunit.utils.MemoryStats
++
++/**
++ * 车机版魔改：内存清理界面。
++ *
++ * 显示系统总内存 / 已用 / 可用（每 2 秒刷新），提供「一键清理内存」：清掉本应用缓存、按需结束后台
++ * 应用进程（保护本应用、蓝牙、电话、SystemUI），并把清理前后的可用内存、释放的缓存与结束后台
++ * 应用数量写在页面上，同时记入日志。
++ */
++class MemoryCleanActivity : BaseActivity() {
++
++    private lateinit var usedLine: TextView
++    private lateinit var freeLine: TextView
++    private lateinit var bar: ProgressBar
++    private lateinit var killBgBox: CheckBox
++    private lateinit var cleanButton: Button
++    private lateinit var statusView: TextView
++    private val handler = Handler(Looper.getMainLooper())
++    private var cleaning = false
++
++    private val refreshTask = object : Runnable {
++        override fun run() {
++            refreshStats()
++            handler.postDelayed(this, REFRESH_INTERVAL_MS)
++        }
++    }
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++        setContentView(R.layout.activity_memory_clean)
++        usedLine = findViewById(R.id.mem_used_line)
++        freeLine = findViewById(R.id.mem_free_line)
++        bar = findViewById(R.id.mem_bar)
++        killBgBox = findViewById(R.id.mem_kill_bg)
++        cleanButton = findViewById(R.id.mem_clean_btn)
++        statusView = findViewById(R.id.mem_status)
++        findViewById<Button>(R.id.mem_close).setOnClickListener { finish() }
++        cleanButton.setOnClickListener { runClean() }
++        refreshStats()
++    }
++
++    override fun onResume() {
++        super.onResume()
++        handler.removeCallbacks(refreshTask)
++        handler.post(refreshTask)
++    }
++
++    override fun onPause() {
++        super.onPause()
++        handler.removeCallbacks(refreshTask)
++    }
++
++    private fun refreshStats() {
++        if (cleaning) return
++        val stats = MemoryCleaner.stats(this)
++        bindStats(stats)
++    }
++
++    private fun bindStats(stats: MemoryStats) {
++        usedLine.text = getString(
++            R.string.memory_clean_used_line,
++            MemoryCleaner.formatBytes(this, stats.usedBytes),
++            MemoryCleaner.formatBytes(this, stats.totalBytes),
++            stats.usedPercent,
++        )
++        bar.progress = stats.usedPercent
++        freeLine.text = getString(
++            R.string.memory_clean_free_line,
++            MemoryCleaner.formatBytes(this, stats.availBytes),
++            MemoryCleaner.formatBytes(this, MemoryCleaner.cacheBytes(this)),
++        )
++    }
++
++    private fun runClean() {
++        if (cleaning) return
++        cleaning = true
++        cleanButton.isEnabled = false
++        statusView.text = getString(R.string.memory_clean_running)
++        val killBackground = killBgBox.isChecked
++        Thread({
++            val result = try {
++                MemoryCleaner.clean(applicationContext, killBackground)
++            } catch (e: Exception) {
++                AppLog.w("MemoryClean: cleanup failed (${e.javaClass.simpleName}: ${e.message})")
++                null
++            }
++            handler.post {
++                if (isFinishing || isDestroyed) return@post
++                cleaning = false
++                cleanButton.isEnabled = true
++                if (result == null) {
++                    statusView.text = getString(R.string.memory_clean_failed)
++                } else {
++                    onCleaned(result, killBackground)
++                }
++            }
++        }, "memory-clean").start()
++    }
++
++    private fun onCleaned(result: MemoryCleanResult, killBackground: Boolean) {
++        bindStats(result.after)
++        val freed = MemoryCleaner.formatBytes(this, result.cacheBytesFreed)
++        val before = MemoryCleaner.formatBytes(this, result.before.availBytes)
++        val after = MemoryCleaner.formatBytes(this, result.after.availBytes)
++        val text = if (killBackground) {
++            getString(R.string.memory_clean_done, freed, result.backgroundEnded.size, before, after)
++        } else {
++            getString(R.string.memory_clean_done_cache_only, freed, before, after)
++        }
++        statusView.text = text
++        AppLog.i(
++            "MemoryClean: cache freed=$freed ended=${result.backgroundEnded.size}/${result.backgroundCandidates} " +
++                "background processes (${result.backgroundEnded.joinToString(",")}); " +
++                "available $before -> $after; own pss=${MemoryCleaner.formatBytes(this, result.ownPssBytes)} " +
++                "total=${MemoryCleaner.formatBytes(this, result.after.totalBytes)}"
++        )
++    }
++
++    companion object {
++        private const val REFRESH_INTERVAL_MS = 2000L
++    }
++}
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/main/SettingsFragment.kt
-@@ -3316,6 +3316,17 @@
+@@ -3316,6 +3316,28 @@
          ))
  
          items.add(SettingItem.SettingEntry(
++            stableId = "memoryClean",
++            nameResId = R.string.memory_clean_title,
++            value = "",
++            descriptionResId = R.string.memory_clean_entry_desc,
++            searchKeywords = "memory clean ram cache background apps 内存清理",
++            onClick = {
++                startActivity(Intent(requireContext(), MemoryCleanActivity::class.java))
++            }
++        ))
++
++        items.add(SettingItem.SettingEntry(
 +            stableId = "viewLogs",
 +            nameResId = R.string.log_viewer_title,
 +            value = "",
@@ -983,7 +1833,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
              stableId = "exportLogs",
              nameResId = R.string.export_logs,
              value = getString(R.string.export_logs_description),
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/utils/AppLog.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/AppLog.kt
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/utils/AppLog.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/AppLog.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/utils/AppLog.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/AppLog.kt
 @@ -143,6 +143,15 @@
@@ -1002,7 +1852,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      fun init(settings: Settings?, context: Context? = null) {
          // Cache the level rather than resolving it per call: every call site below, and every
          // LOG_VERBOSE/LOG_DEBUG guard, used to reach SharedPreferences.getInt() through
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/utils/AppLogRingBuffer.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/AppLogRingBuffer.kt
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/utils/AppLogRingBuffer.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/AppLogRingBuffer.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/utils/AppLogRingBuffer.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/AppLogRingBuffer.kt
 @@ -61,6 +61,19 @@
@@ -1025,7 +1875,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      fun clear() = synchronized(this) {
          entries.fill(null)
          head = 0
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/utils/HomeUiHelper.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/HomeUiHelper.kt
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/utils/HomeUiHelper.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/HomeUiHelper.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/utils/HomeUiHelper.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/HomeUiHelper.kt
 @@ -38,6 +38,8 @@
@@ -1042,7 +1892,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
  
      private val scaledTiles = listOf(
 -        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.settings_button, R.id.exit_button,
-+        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.log_button, R.id.settings_button, R.id.exit_button,
++        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.clean_button, R.id.log_button, R.id.settings_button, R.id.exit_button,
          R.id.sidebar_apps_button,
          // The scroll view keeps the tiles' width, so it scales with them.
          R.id.home_bar_scroll
@@ -1051,7 +1901,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
       */
      private val fittedTiles = listOf(
 -        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.settings_button, R.id.exit_button,
-+        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.log_button, R.id.settings_button, R.id.exit_button,
++        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.clean_button, R.id.log_button, R.id.settings_button, R.id.exit_button,
          R.id.sidebar_apps_button,
          R.id.home_bar_scroll
      )
@@ -1117,7 +1967,225 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          } else {
              stopProgressShine(rootView)
          }
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/utils/MemoryCleaner.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/MemoryCleaner.kt
+--- /dev/null
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/MemoryCleaner.kt
+@@ -0,0 +1,214 @@
++package com.andrerinas.openheadunit.utils
++
++import android.app.ActivityManager
++import android.content.Context
++import android.os.Build
++import java.io.File
++import java.util.Locale
++
++/** RAM figures as the system reports them. */
++data class MemoryStats(
++    val totalBytes: Long,
++    val availBytes: Long,
++) {
++    val usedBytes: Long get() = (totalBytes - availBytes).coerceAtLeast(0L)
++    val usedPercent: Int get() = if (totalBytes > 0) ((usedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100) else 0
++}
++
++/** What one cleanup did: cache files removed, background processes ended, RAM before/after. */
++data class MemoryCleanResult(
++    val before: MemoryStats,
++    val after: MemoryStats,
++    val cacheBytesFreed: Long,
++    val backgroundCandidates: Int,
++    val backgroundEnded: List<String>,
++    val ownPid: Int,
++    val ownPssBytes: Long,
++)
++
++/**
++ * Which running processes a "clean memory" pass may ask Android to kill.
++ *
++ * Only background apps are candidates: the CarPlay process itself, persistent processes and the
++ * Bluetooth / telephony / system UI stacks are kept, because killing them would drop the iPhone's
++ * link or the projection screen.
++ */
++object MemoryCleanPolicy {
++
++    private val PROTECTED_EXACT = setOf(
++        "android",
++        "system",
++        "com.android.systemui",
++        "com.android.phone",
++        "com.android.settings",
++        "com.android.launcher",
++        "com.android.launcher2",
++        "com.android.launcher3",
++    )
++
++    private val PROTECTED_PREFIXES = listOf(
++        "com.android.providers.",
++        "com.android.bluetooth",
++        "com.android.deskclock",
++    )
++
++    private val PROTECTED_KEYWORDS = listOf("bluetooth", "bt_stack", "incall")
++
++    fun isProtected(pkg: String, ownPackage: String): Boolean {
++        if (pkg == ownPackage) return true
++        if (pkg in PROTECTED_EXACT) return true
++        val lower = pkg.lowercase(Locale.US)
++        if (PROTECTED_PREFIXES.any { lower.startsWith(it) }) return true
++        if (PROTECTED_KEYWORDS.any { lower.contains(it) }) return true
++        return false
++    }
++
++    /** [importance] is RunningAppProcessInfo.importance; only non-visible processes are worth killing. */
++    fun isCandidate(pkg: String, ownPackage: String, importance: Int, persistent: Boolean): Boolean {
++        if (persistent) return false
++        if (isProtected(pkg, ownPackage)) return false
++        return importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE
++    }
++}
++
++/**
++ * 车机版魔改：内存清理。
++ *
++ * 做三件事：清掉本应用自己的缓存目录（cacheDir / externalCacheDir / codeCacheDir，不碰身份证书、
++ * 配对、配置和日志）；请求系统结束后台应用进程（killBackgroundProcesses，受 [MemoryCleanPolicy]
++ * 保护，不会杀本应用、蓝牙、电话、SystemUI 等）；最后重新读取系统可用内存用于前后对比。
++ * 不依赖 root 或第三方清理软件，Android 4.4.2 可直接用。
++ */
++object MemoryCleaner {
++
++    fun stats(context: Context): MemoryStats {
++        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
++        if (am != null) {
++            val info = ActivityManager.MemoryInfo()
++            runCatching { am.getMemoryInfo(info) }
++            if (info.totalMem > 0L) {
++                return MemoryStats(info.totalMem, info.availMem.coerceIn(0L, info.totalMem))
++            }
++        }
++        // Fallback for ROMs whose MemoryInfo leaves totalMem empty: read /proc/meminfo.
++        val fields = HashMap<String, Long>()
++        runCatching {
++            File("/proc/meminfo").readLines().forEach { line ->
++                val parts = line.split(':', limit = 2)
++                if (parts.size == 2) {
++                    val kb = parts[1].trim().split(Regex("\\s+")).firstOrNull()?.toLongOrNull() ?: return@forEach
++                    fields[parts[0].trim()] = kb * 1024L
++                }
++            }
++        }
++        val total = fields["MemTotal"] ?: 0L
++        val avail = fields["MemAvailable"]
++            ?: ((fields["MemFree"] ?: 0L) + (fields["Buffers"] ?: 0L) + (fields["Cached"] ?: 0L))
++        return MemoryStats(total, avail.coerceIn(0L, total))
++    }
++
++    /** Bytes currently used by this app's own cache directories. */
++    fun cacheBytes(context: Context): Long = cacheDirs(context).sumOf { dirSize(it) }
++
++    fun clearOwnCaches(context: Context): Long {
++        var freed = 0L
++        for (dir in cacheDirs(context)) {
++            if (!dir.exists()) continue
++            val children = dir.listFiles() ?: continue
++            for (child in children) {
++                freed += dirSize(child)
++                runCatching { child.deleteRecursively() }
++            }
++        }
++        return freed
++    }
++
++    /**
++     * Runs the whole pass on the calling (background) thread. [killBackground] asks Android to end
++     * other apps' background processes when true; when false only this app's cache is cleared.
++     */
++    fun clean(context: Context, killBackground: Boolean): MemoryCleanResult {
++        val app = context.applicationContext
++        val before = stats(app)
++        val ownPkg = app.packageName
++        val am = app.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
++
++        val cacheFreed = clearOwnCaches(app)
++        // Drop any garbage before measuring, so the "after" figure reflects freed heap too.
++        runCatching { System.gc() }
++
++        val runningBefore = runningPackages(app, am)
++        val candidates = if (killBackground && am != null) {
++            runningBefore.filter { candidate(app, it, ownPkg) }.map { it.pkg }.distinct()
++        } else {
++            emptyList()
++        }
++        for (pkg in candidates) runCatching { am?.killBackgroundProcesses(pkg) }
++        if (candidates.isNotEmpty()) {
++            // Give the system a moment to reap the processes before reading memory again.
++            runCatching { Thread.sleep(500L) }
++        }
++        val runningAfter = runningPackages(app, am).map { it.pkg }.toSet()
++        val ended = candidates.filter { it !in runningAfter }
++
++        val ownPid = android.os.Process.myPid()
++        val ownPss = runCatching {
++            val info = am?.getProcessMemoryInfo(intArrayOf(ownPid))?.firstOrNull()
++            if (info != null) info.totalPss * 1024L else 0L
++        }.getOrDefault(0L)
++
++        return MemoryCleanResult(
++            before = before,
++            after = stats(app),
++            cacheBytesFreed = cacheFreed,
++            backgroundCandidates = candidates.size,
++            backgroundEnded = ended,
++            ownPid = ownPid,
++            ownPssBytes = ownPss,
++        )
++    }
++
++    /** Short human-readable size, e.g. 812 MB. */
++    fun formatBytes(context: Context, bytes: Long): String =
++        android.text.format.Formatter.formatShortFileSize(context, bytes.coerceAtLeast(0L))
++
++    private data class RunningProc(val pkg: String, val importance: Int, val persistent: Boolean)
++
++    private fun runningPackages(app: Context, am: ActivityManager?): List<RunningProc> {
++        val list = runCatching { am?.runningAppProcesses }.getOrNull() ?: return emptyList()
++        val pm = app.packageManager
++        return list.map { p ->
++            RunningProc(p.processName, p.importance, isPersistent(pm, packageOf(p.processName)))
++        }
++    }
++
++    /** ApplicationInfo.FLAG_PERSISTENT is available since API 1 (RunningAppProcessInfo.flags is API 21+). */
++    private fun isPersistent(pm: android.content.pm.PackageManager, pkg: String): Boolean = runCatching {
++        val info = pm.getApplicationInfo(pkg, 0)
++        (info.flags and android.content.pm.ApplicationInfo.FLAG_PERSISTENT) != 0
++    }.getOrDefault(false)
++
++    private fun candidate(app: Context, proc: RunningProc, ownPkg: String): Boolean {
++        val pkg = packageOf(proc.pkg)
++        return MemoryCleanPolicy.isCandidate(pkg, ownPkg, proc.importance, proc.persistent)
++    }
++
++    /** Maps ":remote" process names back to their package, as PackageManager knows it. */
++    private fun packageOf(processName: String): String = processName.substringBefore(':')
++
++    private fun cacheDirs(context: Context): List<File> {
++        val dirs = ArrayList<File>(3)
++        runCatching { context.cacheDir }.getOrNull()?.let { dirs.add(it) }
++        runCatching { context.externalCacheDir }.getOrNull()?.let { dirs.add(it) }
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
++            runCatching { context.codeCacheDir }.getOrNull()?.let { dirs.add(it) }
++        }
++        return dirs.filterNotNull().distinct()
++    }
++
++    private fun dirSize(file: File): Long {
++        if (!file.exists()) return 0L
++        if (file.isFile) return file.length()
++        return file.listFiles()?.sumOf { dirSize(it) } ?: 0L
++    }
++}
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/utils/Settings.kt
 @@ -61,6 +61,9 @@
@@ -1260,8 +2328,8 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          }
  
          fun syncAutoStartOnUsbToDeviceStorage(context: Context, enabled: Boolean) {
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/res/layout/activity_log_view.xml carplay-442/app/src/main/res/layout/activity_log_view.xml
---- a/app/src/main/res/layout/activity_log_view.xml
+diff -ruN a/app/src/main/res/layout/activity_log_view.xml carplay-442/app/src/main/res/layout/activity_log_view.xml
+--- /dev/null
 +++ carplay-442/app/src/main/res/layout/activity_log_view.xml
 @@ -0,0 +1,104 @@
 +<?xml version="1.0" encoding="utf-8"?>
@@ -1368,13 +2436,127 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
 +            android:textIsSelectable="true" />
 +    </ScrollView>
 +</LinearLayout>
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/res/layout/fragment_home.xml carplay-442/app/src/main/res/layout/fragment_home.xml
+diff -ruN a/app/src/main/res/layout/activity_memory_clean.xml carplay-442/app/src/main/res/layout/activity_memory_clean.xml
+--- /dev/null
++++ carplay-442/app/src/main/res/layout/activity_memory_clean.xml
+@@ -0,0 +1,99 @@
++<?xml version="1.0" encoding="utf-8"?>
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="match_parent"
++    android:orientation="vertical"
++    android:fitsSystemWindows="true"
++    android:background="#101418"
++    android:padding="12dp">
++
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:orientation="horizontal"
++        android:gravity="center_vertical">
++
++        <TextView
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:text="@string/memory_clean_title"
++            android:textColor="#FFFFFF"
++            android:textSize="20sp"
++            android:textStyle="bold" />
++
++        <Button
++            android:id="@+id/mem_close"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:minWidth="0dp"
++            android:paddingLeft="12dp"
++            android:paddingRight="12dp"
++            android:text="@string/memory_clean_close"
++            android:textSize="13sp" />
++    </LinearLayout>
++
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="10dp"
++        android:background="#1B222B"
++        android:orientation="vertical"
++        android:padding="14dp">
++
++        <TextView
++            android:id="@+id/mem_used_line"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:textColor="#FFFFFF"
++            android:textSize="18sp"
++            android:textStyle="bold" />
++
++        <ProgressBar
++            android:id="@+id/mem_bar"
++            style="?android:attr/progressBarStyleHorizontal"
++            android:layout_width="match_parent"
++            android:layout_height="10dp"
++            android:layout_marginTop="10dp"
++            android:max="100" />
++
++        <TextView
++            android:id="@+id/mem_free_line"
++            android:layout_width="match_parent"
++            android:layout_height="wrap_content"
++            android:layout_marginTop="8dp"
++            android:textColor="#9AA5B1"
++            android:textSize="13sp" />
++    </LinearLayout>
++
++    <CheckBox
++        android:id="@+id/mem_kill_bg"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="8dp"
++        android:checked="true"
++        android:text="@string/memory_clean_kill_bg"
++        android:textColor="#D8DEE9"
++        android:textSize="13sp" />
++
++    <Button
++        android:id="@+id/mem_clean_btn"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="6dp"
++        android:paddingTop="12dp"
++        android:paddingBottom="12dp"
++        android:text="@string/memory_clean_action"
++        android:textSize="18sp"
++        android:textStyle="bold" />
++
++    <TextView
++        android:id="@+id/mem_status"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="10dp"
++        android:lineSpacingExtra="2dp"
++        android:text="@string/memory_clean_idle"
++        android:textColor="#D8DEE9"
++        android:textSize="13sp" />
++</LinearLayout>
+diff -ruN a/app/src/main/res/layout/fragment_home.xml carplay-442/app/src/main/res/layout/fragment_home.xml
 --- a/app/src/main/res/layout/fragment_home.xml
 +++ carplay-442/app/src/main/res/layout/fragment_home.xml
-@@ -80,6 +80,17 @@
+@@ -80,6 +80,28 @@
                  </LinearLayout>
  
                  <LinearLayout
++                    android:id="@+id/clean_button"
++                    style="@style/HomeTile">
++                    <ImageView
++                        style="@style/HomeTileIcon"
++                        app:srcCompat="@drawable/ic_sym_bolt" />
++                    <com.andrerinas.openheadunit.view.WordFitTextView
++                        style="@style/HomeTileLabel.Wrap"
++                        android:text="@string/memory_clean_title" />
++                </LinearLayout>
++
++                <LinearLayout
 +                    android:id="@+id/log_button"
 +                    style="@style/HomeTile">
 +                    <ImageView
@@ -1389,7 +2571,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
                      android:id="@+id/settings_button"
                      style="@style/HomeTile">
                      <ImageView
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/res/values-zh-rCN/strings.xml carplay-442/app/src/main/res/values-zh-rCN/strings.xml
+diff -ruN a/app/src/main/res/values-zh-rCN/strings.xml carplay-442/app/src/main/res/values-zh-rCN/strings.xml
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ carplay-442/app/src/main/res/values-zh-rCN/strings.xml
 @@ -1,5 +1,5 @@
@@ -1453,7 +2635,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      <string name="home_action_back_to_carplay">返回 Apple CarPlay</string>
      <string name="home_action_start_carplay_wireless">启动无线 CarPlay</string>
      <string name="home_action_connect_carplay_usb">检查 USB 连接</string>
-@@ -2115,4 +2128,29 @@
+@@ -2115,4 +2128,43 @@
      <string name="mic_device_type_wired">有线耳机</string>
      <string name="mic_device_type_builtin">内置</string>
      <string name="native_aa_wake_stuck_hint">手机无法连接，且此 Android 版本不允许应用自行重启蓝牙。要唤醒手机，请将手机蓝牙关闭后再重新打开，或重启 Open Headunit。</string>
@@ -1482,8 +2664,22 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
 +    <string name="cp_wireless_fail_auth">iPhone 拒绝了 MFi 认证</string>
 +    <string name="cp_wireless_fail_ident">iPhone 拒绝了车机识别信息</string>
 +    <string name="cp_wireless_fail_bluetooth">蓝牙连接已断开（%1$s）</string>
++
++    <!-- Memory clean (CarPlay KitKat) -->
++    <string name="memory_clean_title">内存清理</string>
++    <string name="memory_clean_close">返回</string>
++    <string name="memory_clean_used_line">已用 %1$s / 共 %2$s（%3$d%%）</string>
++    <string name="memory_clean_free_line">当前可用 %1$s · 应用缓存 %2$s</string>
++    <string name="memory_clean_kill_bg">同时结束后台应用（不会结束本应用、蓝牙、电话与系统界面）</string>
++    <string name="memory_clean_action">一键清理内存</string>
++    <string name="memory_clean_idle">点「一键清理内存」清除应用缓存并结束后台应用</string>
++    <string name="memory_clean_running">正在清理…</string>
++    <string name="memory_clean_done">已清理缓存 %1$s，结束后台应用 %2$d 个\n可用内存 %3$s → %4$s</string>
++    <string name="memory_clean_done_cache_only">已清理缓存 %1$s\n可用内存 %2$s → %3$s</string>
++    <string name="memory_clean_failed">清理失败，详见日志</string>
++    <string name="memory_clean_entry_desc">查看内存占用，清理应用缓存并结束后台应用</string>
  </resources>
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/res/values-zh-rTW/strings.xml carplay-442/app/src/main/res/values-zh-rTW/strings.xml
+diff -ruN a/app/src/main/res/values-zh-rTW/strings.xml carplay-442/app/src/main/res/values-zh-rTW/strings.xml
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ carplay-442/app/src/main/res/values-zh-rTW/strings.xml
 @@ -1,5 +1,5 @@
@@ -1524,7 +2720,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      <string name="home_action_back_to_carplay">返回 Apple CarPlay</string>
      <string name="home_action_start_carplay_wireless">啟動無線 CarPlay</string>
      <string name="home_action_connect_carplay_usb">檢查 USB 連線</string>
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/res/values/ic_launcher_background.xml carplay-442/app/src/main/res/values/ic_launcher_background.xml
+diff -ruN a/app/src/main/res/values/ic_launcher_background.xml carplay-442/app/src/main/res/values/ic_launcher_background.xml
 --- a/app/src/main/res/values/ic_launcher_background.xml
 +++ carplay-442/app/src/main/res/values/ic_launcher_background.xml
 @@ -1,4 +1,4 @@
@@ -1535,7 +2731,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
 \ No newline at end of file
 +    <color name="ic_launcher_background">#252F42</color>
 +</resources>
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/res/values/strings.xml carplay-442/app/src/main/res/values/strings.xml
+diff -ruN a/app/src/main/res/values/strings.xml carplay-442/app/src/main/res/values/strings.xml
 --- a/app/src/main/res/values/strings.xml
 +++ carplay-442/app/src/main/res/values/strings.xml
 @@ -9,7 +9,7 @@
@@ -1601,7 +2797,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      <string name="home_action_back_to_carplay">Back to Apple CarPlay</string>
      <string name="home_action_start_carplay_wireless">Start Wireless CarPlay</string>
      <string name="home_action_connect_carplay_usb">Check USB connection</string>
-@@ -2257,4 +2270,29 @@
+@@ -2257,4 +2270,43 @@
      <string name="mic_device_type_usb">USB</string>
      <string name="mic_device_type_wired">Wired Headset</string>
      <string name="mic_device_type_builtin">Built-in</string>
@@ -1630,8 +2826,22 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
 +    <string name="cp_wireless_fail_auth">The iPhone rejected the MFi authentication</string>
 +    <string name="cp_wireless_fail_ident">The iPhone rejected the accessory identification</string>
 +    <string name="cp_wireless_fail_bluetooth">Bluetooth link dropped (%1$s)</string>
++
++    <!-- Memory clean (CarPlay KitKat) -->
++    <string name="memory_clean_title">Memory clean</string>
++    <string name="memory_clean_close">Back</string>
++    <string name="memory_clean_used_line">Used %1$s of %2$s (%3$d%%)</string>
++    <string name="memory_clean_free_line">Available %1$s · app cache %2$s</string>
++    <string name="memory_clean_kill_bg">Also end background apps (never this app, Bluetooth, phone or system UI)</string>
++    <string name="memory_clean_action">Clean memory now</string>
++    <string name="memory_clean_idle">Tap “Clean memory now” to clear app caches and end background apps</string>
++    <string name="memory_clean_running">Cleaning…</string>
++    <string name="memory_clean_done">Cleared %1$s of cache, ended %2$d background apps\nAvailable memory %3$s → %4$s</string>
++    <string name="memory_clean_done_cache_only">Cleared %1$s of cache\nAvailable memory %2$s → %3$s</string>
++    <string name="memory_clean_failed">Cleanup failed, see the logs</string>
++    <string name="memory_clean_entry_desc">See RAM usage, clear app caches and end background apps</string>
  </resources>
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/res/xml/shortcuts.xml carplay-442/app/src/main/res/xml/shortcuts.xml
+diff -ruN a/app/src/main/res/xml/shortcuts.xml carplay-442/app/src/main/res/xml/shortcuts.xml
 --- a/app/src/main/res/xml/shortcuts.xml
 +++ carplay-442/app/src/main/res/xml/shortcuts.xml
 @@ -8,7 +8,7 @@
@@ -1697,7 +2907,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
              android:targetClass="com.andrerinas.openheadunit.main.AutomationActivity">
              <extra android:name="state" android:value="auto" />
          </intent>
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/main/res/xml/usb_device_filter.xml carplay-442/app/src/main/res/xml/usb_device_filter.xml
+diff -ruN a/app/src/main/res/xml/usb_device_filter.xml carplay-442/app/src/main/res/xml/usb_device_filter.xml
 --- a/app/src/main/res/xml/usb_device_filter.xml
 +++ carplay-442/app/src/main/res/xml/usb_device_filter.xml
 @@ -27,6 +27,11 @@
@@ -1712,7 +2922,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      <!--
          Vendor class. This is the accessory interface, and also how modern Android presents MTP,
          so it is what catches a phone in charging-only or file-transfer mode. It is the loosest
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlistTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlistTest.kt
+diff -ruN a/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlistTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlistTest.kt
 --- a/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlistTest.kt
 +++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlistTest.kt
 @@ -12,7 +12,9 @@
@@ -1752,7 +2962,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          val resources = ((info["modes"] as PlistValue.Dict)["resources"] as PlistValue.Items).items.map { it as PlistValue.Dict }
          assertEquals(listOf(PlistValue.Integer(2), PlistValue.Integer(2)), resources.map { it["transferType"] })
      }
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLinkPolicyTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLinkPolicyTest.kt
+diff -ruN a/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLinkPolicyTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLinkPolicyTest.kt
 --- a/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLinkPolicyTest.kt
 +++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLinkPolicyTest.kt
 @@ -205,8 +205,8 @@
@@ -1766,8 +2976,8 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          assertEquals(CarPlayWirelessLink.NAMED_NETWORK, CarPlayWirelessLink.byIdOrDefault(1))
      }
  
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgressTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgressTest.kt
---- a/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgressTest.kt
+diff -ruN a/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgressTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgressTest.kt
+--- /dev/null
 +++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgressTest.kt
 @@ -0,0 +1,63 @@
 +package com.andrerinas.openheadunit.connection.carplaynative.wireless
@@ -1833,7 +3043,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
 +        assertEquals(CarPlayWirelessStage.WAITING_FOR_PHONE, CarPlayWirelessProgressTracker.progress.value?.stage)
 +    }
 +}
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/test/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilterTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilterTest.kt
+diff -ruN a/app/src/test/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilterTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilterTest.kt
 --- a/app/src/test/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilterTest.kt
 +++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/usb/UsbManifestFilterTest.kt
 @@ -72,8 +72,9 @@
@@ -1848,7 +3058,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      }
  
      @Test
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/test/java/com/andrerinas/openheadunit/main/SettingsPendingCopyTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/main/SettingsPendingCopyTest.kt
+diff -ruN a/app/src/test/java/com/andrerinas/openheadunit/main/SettingsPendingCopyTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/main/SettingsPendingCopyTest.kt
 --- a/app/src/test/java/com/andrerinas/openheadunit/main/SettingsPendingCopyTest.kt
 +++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/main/SettingsPendingCopyTest.kt
 @@ -163,52 +163,54 @@
@@ -1918,7 +3128,7 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
          assertEquals("secret12", store["carplay-network-password"])
          assertFalse(store.containsKey("carplay-network-ssid"))
      }
-diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.properties -x local.properties -x .idea -x offline-mfi ref/open-headunit/app/src/test/java/com/andrerinas/openheadunit/utils/AppLogRingBufferTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/utils/AppLogRingBufferTest.kt
+diff -ruN a/app/src/test/java/com/andrerinas/openheadunit/utils/AppLogRingBufferTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/utils/AppLogRingBufferTest.kt
 --- a/app/src/test/java/com/andrerinas/openheadunit/utils/AppLogRingBufferTest.kt
 +++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/utils/AppLogRingBufferTest.kt
 @@ -44,6 +44,18 @@
@@ -1940,3 +3150,44 @@ diff -ruN -x build -x .git -x .gradle -x .kotlin -x .cxx -x '*.jks' -x key.prope
      fun `clear resets size and dropped count`() {
          val buf = AppLogRingBuffer(capacity = 2)
          buf.record("I", "OPENHU", "a", 1000L)
+diff -ruN a/app/src/test/java/com/andrerinas/openheadunit/utils/MemoryCleanPolicyTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/utils/MemoryCleanPolicyTest.kt
+--- /dev/null
++++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/utils/MemoryCleanPolicyTest.kt
+@@ -0,0 +1,37 @@
++package com.andrerinas.openheadunit.utils
++
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class MemoryCleanPolicyTest {
++
++    private val own = "com.carplay.kitkat"
++
++    @Test
++    fun `own app and system stacks are never candidates`() {
++        assertTrue(MemoryCleanPolicy.isProtected(own, own))
++        assertTrue(MemoryCleanPolicy.isProtected("android", own))
++        assertTrue(MemoryCleanPolicy.isProtected("com.android.systemui", own))
++        assertTrue(MemoryCleanPolicy.isProtected("com.android.phone", own))
++        assertTrue(MemoryCleanPolicy.isProtected("com.android.bluetooth", own))
++        assertTrue(MemoryCleanPolicy.isProtected("com.mediatek.bluetooth", own))
++        assertTrue(MemoryCleanPolicy.isProtected("com.android.providers.telephony", own))
++        // IMPORTANCE_BACKGROUND = 400
++        assertFalse(MemoryCleanPolicy.isCandidate("com.android.bluetooth", own, 400, false))
++        assertFalse(MemoryCleanPolicy.isCandidate(own, own, 400, false))
++    }
++
++    @Test
++    fun `persistent and visible processes are kept, background ones are candidates`() {
++        // IMPORTANCE_FOREGROUND = 100
++        assertFalse(MemoryCleanPolicy.isCandidate("com.example.music", own, 100, false))
++        // IMPORTANCE_VISIBLE = 200
++        assertFalse(MemoryCleanPolicy.isCandidate("com.example.music", own, 200, false))
++        // IMPORTANCE_SERVICE = 300
++        assertTrue(MemoryCleanPolicy.isCandidate("com.example.music", own, 300, false))
++        // IMPORTANCE_BACKGROUND = 400
++        assertTrue(MemoryCleanPolicy.isCandidate("com.example.music", own, 400, false))
++        assertFalse(MemoryCleanPolicy.isCandidate("com.example.music", own, 400, true))
++    }
++}

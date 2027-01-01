@@ -2295,4 +2295,18 @@
     <string name="cp_wireless_fail_auth">The iPhone rejected the MFi authentication</string>
     <string name="cp_wireless_fail_ident">The iPhone rejected the accessory identification</string>
     <string name="cp_wireless_fail_bluetooth">Bluetooth link dropped (%1$s)</string>
+
+    <!-- Memory clean (CarPlay KitKat) -->
+    <string name="memory_clean_title">Memory clean</string>
+    <string name="memory_clean_close">Back</string>
+    <string name="memory_clean_used_line">Used %1$s of %2$s (%3$d%%)</string>
+    <string name="memory_clean_free_line">Available %1$s · app cache %2$s</string>
+    <string name="memory_clean_kill_bg">Also end background apps (never this app, Bluetooth, phone or system UI)</string>
+    <string name="memory_clean_action">Clean memory now</string>
+    <string name="memory_clean_idle">Tap “Clean memory now” to clear app caches and end background apps</string>
+    <string name="memory_clean_running">Cleaning…</string>
+    <string name="memory_clean_done">Cleared %1$s of cache, ended %2$d background apps\nAvailable memory %3$s → %4$s</string>
+    <string name="memory_clean_done_cache_only">Cleared %1$s of cache\nAvailable memory %2$s → %3$s</string>
+    <string name="memory_clean_failed">Cleanup failed, see the logs</string>
+    <string name="memory_clean_entry_desc">See RAM usage, clear app caches and end background apps</string>
 </resources>
