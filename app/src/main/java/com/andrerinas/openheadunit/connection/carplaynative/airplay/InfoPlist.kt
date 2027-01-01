@@ -85,6 +85,20 @@ object InfoPlist {
     private const val COREUTILS_PAIRING = 1L shl 38
     private const val BUFFERED_AUDIO = 1L shl 40
 
+    /**
+     * DiPlay `AirPlayInfoPlist.kt`: the feature bitmask its working wireless stack advertises in both the
+     * `_airplay._tcp` TXT record and `/info`, plus the audio bits it masks out when audio output is off.
+     */
+    const val CARPLAY_FEATURES = 0x615653aee2L
+    const val CARPLAY_AUDIO_FEATURES = 0x10004540a00L
+
+    /** DiPlay `CarPlayBonjourProtocol.featuresTxt`: low 32 bits, and `,0x<high>` when the high word is set. */
+    fun featuresTxt(features: Long): String {
+        val low = "0x" + (features and 0xffffffffL).toString(16)
+        val high = features ushr 32
+        return if (high == 0L) low else "$low,0x" + high.toString(16)
+    }
+
     const val FEATURES = SCREEN or SCREEN_ROTATE or AUDIO or AUDIO_FORMAT_1 or AUDIO_FORMAT_3 or
         AUDIO_UNENCRYPTED or AUDIO_AES_MFI or RAOP or CARPLAY or CARPLAY_CONTROL or COREUTILS_PAIRING
     const val WIRELESS_FEATURES = (FEATURES and AUDIO_UNENCRYPTED.inv()) or LEGACY_PAIRING
@@ -96,8 +110,10 @@ object InfoPlist {
     fun build(config: Config): PlistValue.Dict {
         val displays = mutableListOf(display(config.main, STREAM_TYPE_MAIN_SCREEN, MAIN_UUID, config.appearanceSetting))
         config.cluster?.let { displays += display(it, STREAM_TYPE_ALT_SCREEN, ALT_UUID, config.appearanceSetting) }
-        val baseFeatures = if (config.wirelessMediaAudio) WIRELESS_FEATURES else FEATURES
-        val features = if (config.disableAudioOutput) baseFeatures and AUDIO_FEATURES.inv() else baseFeatures
+        val wireless = config.wirelessMediaAudio
+        val baseFeatures = if (wireless) CARPLAY_FEATURES else FEATURES
+        val audioBits = if (wireless) CARPLAY_AUDIO_FEATURES else AUDIO_FEATURES
+        val features = if (config.disableAudioOutput) baseFeatures and audioBits.inv() else baseFeatures
 
         val info = mutableListOf<Pair<String, PlistValue>>(
             "sourceVersion" to text(config.sourceVersion),
@@ -112,19 +128,27 @@ object InfoPlist {
             "rightHandDrive" to PlistValue.Bool(config.rightHandDrive),
             "keepAliveLowPower" to PlistValue.Bool(!config.wirelessMediaAudio),
             "keepAliveSendStatsAsBody" to PlistValue.Bool(false),
-            "modes" to modes(config.wirelessMediaAudio),
+            // DiPlay sends the full resource/appStates modes table and no protocolVersion/limitedUI keys
+            // for wireless; this follows it.
+            "modes" to modes(false),
         )
-        if (config.wirelessMediaAudio) {
-            info += "protocolVersion" to text("1.0")
-            info += "limitedUI" to PlistValue.Bool(false)
-        }
         if (!config.disableAudioOutput) {
-            info += "audioLatencies" to audioLatencies(config.wirelessMediaAudio)
-            info += "audioFormats" to audioFormats(
-                config.entertainmentSampleRate,
-                config.offerMainHighMedia,
-                config.offerOpus,
-            )
+            val latencies: PlistValue = if (wireless) carplayAudioLatencies() else audioLatencies(false)
+            val formats: PlistValue = if (wireless) {
+                carplayAudioFormats(
+                    config.entertainmentSampleRate,
+                    config.offerMainHighMedia,
+                    config.offerOpus,
+                )
+            } else {
+                audioFormats(
+                    config.entertainmentSampleRate,
+                    config.offerMainHighMedia,
+                    config.offerOpus,
+                )
+            }
+            info += "audioLatencies" to latencies
+            info += "audioFormats" to formats
         }
         info += "extendedFeatures" to PlistValue.Items(listOf(text("vocoderInfo"), text("enhancedRequestCarUI")))
         info += "displays" to PlistValue.Items(displays)
@@ -236,6 +260,71 @@ object InfoPlist {
                 entry(102, "default"),
             ),
         )
+    }
+
+    /**
+     * DiPlay `AirPlayInfoPlist.audioLatencies()`: the flat zero-latency table its working stack sends.
+     */
+    private fun carplayAudioLatencies(): PlistValue {
+        fun base(kind: Long, audioType: String? = null): PlistValue.Dict {
+            val fields = mutableListOf<Pair<String, PlistValue>>(
+                "type" to int(kind),
+                "inputLatencyMicros" to int(0),
+                "outputLatencyMicros" to int(0),
+            )
+            if (audioType != null) fields += "audioType" to text(audioType)
+            return PlistValue.Dict(fields)
+        }
+        return PlistValue.Items(
+            listOf(
+                base(100), base(100, "default"), base(100, "media"), base(100, "telephony"),
+                base(100, "speechRecognition"), base(100, "alert"), base(101), base(101, "default"),
+                base(102, "default"),
+            ),
+        )
+    }
+
+    /**
+     * DiPlay `AirPlayInfoPlist.audioFormats()` for the wireless session: LPCM (8–48 kHz) on every type
+     * 100/101 stream, AAC-LC on type 102 `media` only, no AAC-ELD. Opus is offered only when this build
+     * can decode it ([offerOpus], false here). The stack also decodes AAC-LC on 102 only, so the offer
+     * stays within what `AirPlayAudioRouting` handles.
+     */
+    private fun carplayAudioFormats(
+        entertainmentRate: Int,
+        offerMainHighMedia: Boolean,
+        offerOpus: Boolean,
+    ): PlistValue {
+        fun format(kind: Long, audioType: String, output: Long, input: Long? = null): PlistValue.Dict {
+            val fields = mutableListOf<Pair<String, PlistValue>>(
+                "type" to int(kind),
+                "audioType" to text(audioType),
+                "audioOutputFormats" to int(output),
+            )
+            if (input != null) fields += "audioInputFormats" to int(input)
+            return PlistValue.Dict(fields)
+        }
+        val is48 = entertainmentRate == 48000
+        val pcmVoice = 0x3fcL
+        val pcm = pcmVoice or (if (is48) 0xc000L else 0xc00L)
+        val pcmMono = 0x154L or (if (is48) 0x4000L else 0x400L)
+        val opus = if (offerOpus) 0x7000_0000L else 0L
+        val aacLc = if (is48) 0x80_0000L else 0x40_0000L
+        val pcmInput = pcmMono
+        val wirelessInput = pcmMono or opus
+        val telephonyInput = wirelessInput
+        val formats = mutableListOf(
+            format(100, "compatibility", pcm, pcmInput),
+            format(101, "compatibility", pcm),
+            format(100, "default", pcm or opus, wirelessInput),
+            format(100, "alert", pcm or opus),
+            format(100, "media", pcm),
+            format(100, "telephony", pcmMono or opus, telephonyInput),
+            format(100, "speechRecognition", pcmMono or opus, wirelessInput),
+            format(101, "default", pcm or opus),
+        )
+        if (offerMainHighMedia) formats += format(102, "media", aacLc)
+        return PlistValue.Items(formats)
     }
 
     /**

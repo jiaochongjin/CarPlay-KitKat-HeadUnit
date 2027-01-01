@@ -697,8 +697,8 @@ diff -ruN a/app/build.gradle.kts carplay-442/app/build.gradle.kts
 +        // 1.0.0.1：默认无线链路改为车机热点（NAMED_NETWORK），默认热点名称 ca / 密码 123456789。
 +        // 1.0.0.2：修复二次连接失败（内置离线身份自检/自愈、无线音频延迟表补全、重装后蓝牙 MAC 保持稳定）。
 +        // 1.0.0.3：车机在 iPhone CarPlay 中显示的名称不再写死 Open Headunit，跟随「显示名称」设置，默认应用名 CarPlay 车机版。
-+        versionCode = 451
-+        versionName = "1.0.0.8"
++        versionCode = 452
++        versionName = "1.0.0.9"
          setProperty("archivesBaseName", "${applicationId}_${versionName}")
          testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
          multiDexEnabled = true
@@ -970,18 +970,93 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
          const val MIN_FPS = 15
          const val MAX_FPS = 60
  
+@@ -63,7 +81,7 @@
+ /** The /info input of a session. Stage 2 plays media in LPCM only, so it offers no HEVC, no cluster, no AAC on 102 and no Opus. */
+ object CarPlayNativeInfo {
+     const val SOURCE_VERSION = "950.7.1"
+-    const val WIRELESS_SOURCE_VERSION = "320.17"
++    const val WIRELESS_SOURCE_VERSION = "950.7.1"
+     private const val ENTERTAINMENT_SAMPLE_RATE = 48_000
+ 
+     fun config(
 diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/airplay/InfoPlist.kt
-@@ -124,7 +124,6 @@
-                 config.entertainmentSampleRate,
-                 config.offerMainHighMedia,
-                 config.offerOpus,
+@@ -85,6 +85,20 @@
+     private const val COREUTILS_PAIRING = 1L shl 38
+     private const val BUFFERED_AUDIO = 1L shl 40
+ 
++    /**
++     * DiPlay `AirPlayInfoPlist.kt`: the feature bitmask its working wireless stack advertises in both the
++     * `_airplay._tcp` TXT record and `/info`, plus the audio bits it masks out when audio output is off.
++     */
++    const val CARPLAY_FEATURES = 0x615653aee2L
++    const val CARPLAY_AUDIO_FEATURES = 0x10004540a00L
++
++    /** DiPlay `CarPlayBonjourProtocol.featuresTxt`: low 32 bits, and `,0x<high>` when the high word is set. */
++    fun featuresTxt(features: Long): String {
++        val low = "0x" + (features and 0xffffffffL).toString(16)
++        val high = features ushr 32
++        return if (high == 0L) low else "$low,0x" + high.toString(16)
++    }
++
+     const val FEATURES = SCREEN or SCREEN_ROTATE or AUDIO or AUDIO_FORMAT_1 or AUDIO_FORMAT_3 or
+         AUDIO_UNENCRYPTED or AUDIO_AES_MFI or RAOP or CARPLAY or CARPLAY_CONTROL or COREUTILS_PAIRING
+     const val WIRELESS_FEATURES = (FEATURES and AUDIO_UNENCRYPTED.inv()) or LEGACY_PAIRING
+@@ -96,8 +110,10 @@
+     fun build(config: Config): PlistValue.Dict {
+         val displays = mutableListOf(display(config.main, STREAM_TYPE_MAIN_SCREEN, MAIN_UUID, config.appearanceSetting))
+         config.cluster?.let { displays += display(it, STREAM_TYPE_ALT_SCREEN, ALT_UUID, config.appearanceSetting) }
+-        val baseFeatures = if (config.wirelessMediaAudio) WIRELESS_FEATURES else FEATURES
+-        val features = if (config.disableAudioOutput) baseFeatures and AUDIO_FEATURES.inv() else baseFeatures
++        val wireless = config.wirelessMediaAudio
++        val baseFeatures = if (wireless) CARPLAY_FEATURES else FEATURES
++        val audioBits = if (wireless) CARPLAY_AUDIO_FEATURES else AUDIO_FEATURES
++        val features = if (config.disableAudioOutput) baseFeatures and audioBits.inv() else baseFeatures
+ 
+         val info = mutableListOf<Pair<String, PlistValue>>(
+             "sourceVersion" to text(config.sourceVersion),
+@@ -112,20 +128,27 @@
+             "rightHandDrive" to PlistValue.Bool(config.rightHandDrive),
+             "keepAliveLowPower" to PlistValue.Bool(!config.wirelessMediaAudio),
+             "keepAliveSendStatsAsBody" to PlistValue.Bool(false),
+-            "modes" to modes(config.wirelessMediaAudio),
++            // DiPlay sends the full resource/appStates modes table and no protocolVersion/limitedUI keys
++            // for wireless; this follows it.
++            "modes" to modes(false),
+         )
+-        if (config.wirelessMediaAudio) {
+-            info += "protocolVersion" to text("1.0")
+-            info += "limitedUI" to PlistValue.Bool(false)
+-        }
+         if (!config.disableAudioOutput) {
+-            info += "audioLatencies" to audioLatencies(config.wirelessMediaAudio)
+-            info += "audioFormats" to audioFormats(
+-                config.entertainmentSampleRate,
+-                config.offerMainHighMedia,
+-                config.offerOpus,
 -                config.wirelessMediaAudio,
-             )
+-            )
++            val latencies: PlistValue = if (wireless) carplayAudioLatencies() else audioLatencies(false)
++            val formats: PlistValue = if (wireless) {
++                carplayAudioFormats(
++                    config.entertainmentSampleRate,
++                    config.offerMainHighMedia,
++                    config.offerOpus,
++                )
++            } else {
++                audioFormats(
++                    config.entertainmentSampleRate,
++                    config.offerMainHighMedia,
++                    config.offerOpus,
++                )
++            }
++            info += "audioLatencies" to latencies
++            info += "audioFormats" to formats
          }
          info += "extendedFeatures" to PlistValue.Items(listOf(text("vocoderInfo"), text("enhancedRequestCarUI")))
-@@ -206,12 +205,20 @@
+         info += "displays" to PlistValue.Items(displays)
+@@ -206,12 +229,20 @@
                  fields += "outputLatencyMicros" to int(outputUs)
                  return PlistValue.Dict(fields)
              }
@@ -1002,10 +1077,75 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
                  ),
              )
          }
-@@ -231,11 +238,16 @@
+@@ -231,11 +262,81 @@
          )
      }
  
++    /**
++     * DiPlay `AirPlayInfoPlist.audioLatencies()`: the flat zero-latency table its working stack sends.
++     */
++    private fun carplayAudioLatencies(): PlistValue {
++        fun base(kind: Long, audioType: String? = null): PlistValue.Dict {
++            val fields = mutableListOf<Pair<String, PlistValue>>(
++                "type" to int(kind),
++                "inputLatencyMicros" to int(0),
++                "outputLatencyMicros" to int(0),
++            )
++            if (audioType != null) fields += "audioType" to text(audioType)
++            return PlistValue.Dict(fields)
++        }
++        return PlistValue.Items(
++            listOf(
++                base(100), base(100, "default"), base(100, "media"), base(100, "telephony"),
++                base(100, "speechRecognition"), base(100, "alert"), base(101), base(101, "default"),
++                base(102, "default"),
++            ),
++        )
++    }
++
++    /**
++     * DiPlay `AirPlayInfoPlist.audioFormats()` for the wireless session: LPCM (8–48 kHz) on every type
++     * 100/101 stream, AAC-LC on type 102 `media` only, no AAC-ELD. Opus is offered only when this build
++     * can decode it ([offerOpus], false here). The stack also decodes AAC-LC on 102 only, so the offer
++     * stays within what `AirPlayAudioRouting` handles.
++     */
++    private fun carplayAudioFormats(
++        entertainmentRate: Int,
++        offerMainHighMedia: Boolean,
++        offerOpus: Boolean,
++    ): PlistValue {
++        fun format(kind: Long, audioType: String, output: Long, input: Long? = null): PlistValue.Dict {
++            val fields = mutableListOf<Pair<String, PlistValue>>(
++                "type" to int(kind),
++                "audioType" to text(audioType),
++                "audioOutputFormats" to int(output),
++            )
++            if (input != null) fields += "audioInputFormats" to int(input)
++            return PlistValue.Dict(fields)
++        }
++        val is48 = entertainmentRate == 48000
++        val pcmVoice = 0x3fcL
++        val pcm = pcmVoice or (if (is48) 0xc000L else 0xc00L)
++        val pcmMono = 0x154L or (if (is48) 0x4000L else 0x400L)
++        val opus = if (offerOpus) 0x7000_0000L else 0L
++        val aacLc = if (is48) 0x80_0000L else 0x40_0000L
++        val pcmInput = pcmMono
++        val wirelessInput = pcmMono or opus
++        val telephonyInput = wirelessInput
++        val formats = mutableListOf(
++            format(100, "compatibility", pcm, pcmInput),
++            format(101, "compatibility", pcm),
++            format(100, "default", pcm or opus, wirelessInput),
++            format(100, "alert", pcm or opus),
++            format(100, "media", pcm),
++            format(100, "telephony", pcmMono or opus, telephonyInput),
++            format(100, "speechRecognition", pcmMono or opus, wirelessInput),
++            format(101, "default", pcm or opus),
++        )
++        if (offerMainHighMedia) formats += format(102, "media", aacLc)
++        return PlistValue.Items(formats)
++    }
++
 +    /**
 +     * The same table for wired and wireless. Wireless used to advertise AAC-ELD on every type 100/101
 +     * stream and AAC-LC on 102; this stack decodes LPCM and AAC-LC only, so an iPhone that took the
@@ -1020,7 +1160,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
      ): PlistValue {
          fun entry(kind: Long, audioType: String, output: Long, input: Long?): PlistValue {
              val fields = mutableListOf<Pair<String, PlistValue>>(
-@@ -244,18 +256,6 @@
+@@ -244,18 +345,6 @@
              if (input != null) fields += "audioInputFormats" to int(input)
              return PlistValue.Dict(fields)
          }
@@ -1168,6 +1308,561 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
 +    fun describe(config: ApConfig?): String =
 +        if (config == null) "unreadable" else "'${config.ssid}' ch=${config.channel} wpa=${config.passphrase != null}"
 +}
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayBluetoothIap2.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayBluetoothIap2.kt
+--- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayBluetoothIap2.kt
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayBluetoothIap2.kt
+@@ -5,6 +5,8 @@
+ import android.bluetooth.BluetoothDevice
+ import android.bluetooth.BluetoothServerSocket
+ import android.bluetooth.BluetoothSocket
++import android.content.Context
++import android.os.Build
+ import com.andrerinas.openheadunit.connection.carplaynative.usb.BlockingDuplexByteStream
+ import com.andrerinas.openheadunit.utils.AppLog
+ import java.io.Closeable
+@@ -12,42 +14,72 @@
+ import java.io.InputStream
+ import java.io.OutputStream
+ import java.util.UUID
++import java.util.concurrent.CountDownLatch
+ import java.util.concurrent.LinkedBlockingQueue
+ import java.util.concurrent.TimeUnit
+ import java.util.concurrent.atomic.AtomicBoolean
++import java.util.concurrent.atomic.AtomicLong
++import java.util.concurrent.atomic.AtomicReference
+ 
+ /**
+  * Bluetooth RFCOMM transport for Wireless CarPlay iAP2 handshakes.
+  *
+- * Registers Apple's iAP2 Accessory (`00000000-deca-fade-deca-deafdecacaff`) and CarPlay
+- * (`ec884348-cd41-40a2-9727-575d50bf1fd3`) RFCOMM service records, and can also initiate an outbound
+- * RFCOMM connection to a paired iPhone's iAP2 Device UUID (`00000000-deca-fade-deca-deafdecacafe`).
++ * Reference: DiPlay `orchestration/CarPlayController.kt` + `transport/BluetoothRfcommDuplexStream.kt`
++ * + `transport/BluetoothLinkCheck.kt`. The accessory dials the paired iPhone's iAP2 Device UUID
++ * (`00000000-deca-fade-deca-deafdecacafe`, `…cafe`) directly, bounds the connect wait (15 s), gets both
++ * stream handles before starting the reader, tolerates vendor `flush()` ioctl refusals, reports typed
++ * stream failures, and calls out adapters whose RFCOMM connects "instantly" but never carries a byte.
+  *
+- * Each accepted or initiated iAP2 socket is wrapped as a [BlockingDuplexByteStream] so it plugs
+- * directly into the existing `Iap2Link` + `Iap2Control` + `Iap2Pump` pipeline.
++ * The inbound service records (`…caff` iAP2 accessory, `ec884348…` CarPlay control) are kept as a
++ * fallback: the same hardened stream is used for whoever opens the link.
+  */
+ class CarPlayBluetoothIap2(
+     private val adapter: BluetoothAdapter,
+     private val isBusy: () -> Boolean = { false },
+     private val onIap2Connected: (BluetoothDevice, BlockingDuplexByteStream) -> Unit,
++    private val context: Context? = null,
++    private val onUnusable: (String) -> Unit = {},
+ ) : Closeable {
+ 
+     private val running = AtomicBoolean(false)
+     private val closed = AtomicBoolean(false)
++    private val btUnusable = AtomicBoolean(false)
++    private val checkingLink = AtomicBoolean(false)
+     @Volatile private var iap2Server: BluetoothServerSocket? = null
+     @Volatile private var carPlayServer: BluetoothServerSocket? = null
++    @Volatile private var pendingDialSocket: BluetoothSocket? = null
++    @Volatile private var pendingDialMillis: Long = -1L
+     private val activeLink = LinkChooser<BluetoothSocket>(
+-        open = { it.inputStream to it.outputStream },
++        open = { socket ->
++            // Acquire both handles up front; a vendor socket may return null after connect() "succeeds".
++            val input: InputStream? = socket.inputStream
++            val output: OutputStream? = socket.outputStream
++            (input ?: throw IOException("Bluetooth RFCOMM input stream unavailable")) to
++                (output ?: throw IOException("Bluetooth RFCOMM output stream unavailable"))
++        },
+         closeLink = { runCatching { it.close() } },
+-        onLink = { sock, stream -> onIap2Connected(sock.remoteDevice, stream) },
++        onLink = { sock, stream ->
++            if (sock === pendingDialSocket) {
++                val millis = pendingDialMillis
++                pendingDialSocket = null
++                pendingDialMillis = -1L
++                watchUnrealLink(sock.remoteDevice, stream as? BluetoothDuplexStream, millis)
++            }
++            onIap2Connected(sock.remoteDevice, stream)
++        },
+         isBusy = isBusy,
+         log = { AppLog.i("CarPlayWireless: Bluetooth iAP2 $it") },
++        onFirstByte = { recordAdapterProof() },
+     )
+     private val carPlayChannelSockets = ArrayList<BluetoothSocket>()
+ 
+     val isIap2Connected: Boolean
+         get() = activeLink.current?.isConnected == true
+ 
++    /** True when this adapter was found to accept RFCOMM connections that carry nothing (no point retrying). */
++    val isUnusable: Boolean
++        get() = btUnusable.get()
++
+     @SuppressLint("MissingPermission")
+     fun start(): Boolean {
+         if (closed.get() || !running.compareAndSet(false, true)) return false
+@@ -73,24 +105,51 @@
+         }
+     }
+ 
+-    /** Actively initiates an outbound RFCOMM iAP2 connection to a paired iPhone. Blocking: call off main thread. */
++    /**
++     * Actively dials a paired iPhone's iAP2 Device UUID (`…cafe`), the way DiPlay does. Blocking: call off main thread.
++     * The connect itself is bounded by [RFCOMM_CONNECT_TIMEOUT_MILLIS]; an instant, silent link is put to the
++     * control test in the background so the caller is never blocked for 12 s.
++     */
+     @SuppressLint("MissingPermission")
+     fun connectTo(device: BluetoothDevice): Boolean {
+         if (closed.get() || isIap2Connected) return isIap2Connected
++        if (btUnusable.get()) {
++            AppLog.i("CarPlayWireless: Bluetooth marked unusable ($UNREAL_LOG_MARK); skipping dial to ${device.address}")
++            return false
++        }
+         var sock: BluetoothSocket? = null
+         return try {
+-            AppLog.i("CarPlayWireless: initiating Bluetooth iAP2 to ${device.address}")
++            AppLog.i("CarPlayWireless: wireless RFCOMM connecting address=${device.address} uuid=$UUID_IAP2_DEVICE")
++            logBluetoothSnapshot(device, "before-connect")
+             runCatching { adapter.cancelDiscovery() }
+-            sock = device.createRfcommSocketToServiceRecord(UUID_IAP2_DEVICE)
+-            sock.connect()
+-            AppLog.i("CarPlayWireless: Bluetooth iAP2 connected to ${device.address}")
+-            activeLink.offer(sock, dial = true)?.let {
+-                AppLog.i("CarPlayWireless: Bluetooth iAP2 dial to ${device.address} dropped (${it.reason})")
++            val socket = device.createRfcommSocketToServiceRecord(UUID_IAP2_DEVICE)
++            sock = socket
++            val connectMillis = connectSocketWithTimeout(socket, device.address)
++            AppLog.i(
++                "CarPlayWireless: Bluetooth connect completed elapsedMs=$connectMillis " +
++                    "socketReportedConnected=${runCatching { socket.isConnected }.getOrNull() ?: "unknown"}",
++            )
++            pendingDialSocket = socket
++            pendingDialMillis = connectMillis
++            val refusal = activeLink.offer(socket, dial = true)
++            if (refusal != null) {
++                pendingDialSocket = null
++                pendingDialMillis = -1L
++                AppLog.i("CarPlayWireless: Bluetooth iAP2 dial to ${device.address} dropped (${refusal.reason})")
+                 return false
+             }
++            logBluetoothSnapshot(device, "after-connect")
++            AppLog.i("CarPlayWireless: Bluetooth iAP2 connected to ${device.address}")
+             true
+         } catch (e: Exception) {
+-            AppLog.w("CarPlayWireless: Bluetooth iAP2 connect to ${device.address} failed (${e.message})")
++            pendingDialSocket = null
++            pendingDialMillis = -1L
++            val failure = CarPlayBluetoothLinkCheck.connectFailure(e, device.address)
++            AppLog.w(
++                "CarPlayWireless: Bluetooth iAP2 connect to ${device.address} failed " +
++                    "(${failure.javaClass.simpleName}: ${failure.message})",
++            )
++            logBluetoothSnapshot(device, "after-failure")
+             runCatching { sock?.close() }
+             false
+         }
+@@ -137,6 +196,156 @@
+         }
+     }
+ 
++    /**
++     * Connect with the same 15 s bound DiPlay uses (`connectBluetoothSocket`): the blocking `connect()` runs on a
++     * helper thread, and a timeout closes the socket to unblock it. Returns how long the connect took in ms.
++     */
++    private fun connectSocketWithTimeout(socket: BluetoothSocket, address: String): Long {
++        val result = AtomicReference<Throwable?>()
++        val connected = CountDownLatch(1)
++        val started = System.nanoTime()
++        Thread({
++            try {
++                socket.connect()
++            } catch (error: Throwable) {
++                result.set(error)
++            } finally {
++                connected.countDown()
++            }
++        }, "wireless-rfcomm-connect").apply { isDaemon = true; start() }
++        val completed = try {
++            connected.await(RFCOMM_CONNECT_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
++        } catch (error: InterruptedException) {
++            Thread.currentThread().interrupt()
++            runCatching { socket.close() }
++            throw IOException("Interrupted while connecting RFCOMM to $address", error)
++        }
++        if (!completed) {
++            AppLog.w("CarPlayWireless: wireless RFCOMM connect timed out after ${RFCOMM_CONNECT_TIMEOUT_MILLIS}ms address=$address")
++            runCatching { socket.close() }
++            throw IOException("Timed out after ${RFCOMM_CONNECT_TIMEOUT_MILLIS}ms connecting RFCOMM to $address")
++        }
++        val failure = result.get() ?: return (System.nanoTime() - started) / 1_000_000L
++        if (CarPlayBluetoothLinkCheck.socketServiceMissing(failure)) {
++            AppLog.w(
++                "CarPlayWireless: Bluetooth socket manager missing failureClass=${failure.javaClass.simpleName} " +
++                    "(${CarPlayBluetoothLinkCheck.NO_SOCKETS_MARK})",
++            )
++        }
++        throw failure
++    }
++
++    /**
++     * DiPlay's `unrealBluetoothFailure`: when the dial returned in under 50 ms, wait up to 12 s for the first byte.
++     * If none arrives, connect to a random service UUID that no phone offers; if that also "succeeds" at once on an
++     * adapter that never carried a byte, the stack is not real and retries stop. On a proven adapter the silent
++     * link is closed so the normal dial loop retries.
++     */
++    private fun watchUnrealLink(device: BluetoothDevice?, stream: BluetoothDuplexStream?, connectMillis: Long) {
++        if (stream == null || device == null) return
++        if (!CarPlayBluetoothLinkCheck.looksUnreal(connectMillis, stream.bytesReceived)) return
++        Thread({
++            val deadline = System.nanoTime() + CarPlayBluetoothLinkCheck.SILENCE_MILLIS * 1_000_000L
++            while (System.nanoTime() < deadline) {
++                if (stream.bytesReceived > 0L || stream.isEnded || stream.isClosed) break
++                try {
++                    Thread.sleep(200L)
++                } catch (_: InterruptedException) {
++                    return@Thread
++                }
++            }
++            if (stream.bytesReceived > 0L) return@Thread
++            if (!checkingLink.compareAndSet(false, true)) return@Thread
++            try {
++                val trigger = if (stream.isEnded || stream.isClosed) {
++                    CarPlayBluetoothLinkCheck.Trigger.FAILURE
++                } else {
++                    CarPlayBluetoothLinkCheck.Trigger.SILENCE
++                }
++                val control = controlConnect(device)
++                val adapterProven = isAdapterProven()
++                val verdict = CarPlayBluetoothLinkCheck.verdict(control.first, control.second, adapterProven)
++                AppLog.w(
++                    "CarPlayWireless: Bluetooth link check trigger=${trigger.label} connectMs=$connectMillis " +
++                        "receivedBytes=${stream.bytesReceived} controlConnect=${if (control.first) "succeeded" else "failed"} " +
++                        "controlMs=${control.second} unreal=${verdict == CarPlayBluetoothLinkCheck.Verdict.UNREAL} " +
++                        "adapterProven=$adapterProven verdict=$verdict",
++                )
++                val failure = CarPlayBluetoothLinkCheck.failure(verdict, trigger, control.second)
++                when (verdict) {
++                    CarPlayBluetoothLinkCheck.Verdict.UNREAL -> {
++                        btUnusable.set(true)
++                        runCatching { stream.close() }
++                        AppLog.e("CarPlayWireless: ${failure?.message}")
++                        onUnusable(failure?.message ?: "Android Bluetooth connections are not real")
++                    }
++                    CarPlayBluetoothLinkCheck.Verdict.ADAPTER_PROVEN -> {
++                        if (trigger == CarPlayBluetoothLinkCheck.Trigger.SILENCE) runCatching { stream.close() }
++                    }
++                    CarPlayBluetoothLinkCheck.Verdict.PASSED -> Unit
++                }
++            } finally {
++                checkingLink.set(false)
++            }
++        }, "carplay-bt-link-check").apply { isDaemon = true; start() }
++    }
++
++    /** Control experiment: a connect to a random service UUID no phone offers. Returns (connected, elapsedMs). */
++    private fun controlConnect(device: BluetoothDevice): Pair<Boolean, Long> {
++        val started = System.nanoTime()
++        var socket: BluetoothSocket? = null
++        return try {
++            socket = device.createRfcommSocketToServiceRecord(UUID.randomUUID())
++            socket.connect()
++            true to ((System.nanoTime() - started) / 1_000_000L)
++        } catch (_: Throwable) {
++            false to ((System.nanoTime() - started) / 1_000_000L)
++        } finally {
++            runCatching { socket?.close() }
++        }
++    }
++
++    private fun logBluetoothSnapshot(device: BluetoothDevice, point: String) {
++        try {
++            val cachedServices = runCatching { device.uuids }
++            val uuids = cachedServices.getOrNull()
++            val hasIap2 = uuids?.any { it.uuid == UUID_IAP2_DEVICE } == true
++            AppLog.i(
++                "CarPlayWireless: Bluetooth snapshot point=$point bondState=${device.bondState} " +
++                    "cachedServicesReadable=${cachedServices.isSuccess} cachedServiceCount=${uuids?.size} " +
++                    "cachedIap2Service=$hasIap2",
++            )
++        } catch (e: RuntimeException) {
++            AppLog.i("CarPlayWireless: Bluetooth snapshot point=$point unavailable failureClass=${e.javaClass.simpleName}")
++        }
++    }
++
++    private fun adapterProofKey(): String {
++        val address = runCatching {
++            adapter.javaClass.getMethod("getAddress").invoke(adapter) as? String
++        }.getOrNull().orEmpty()
++        return "${Build.BOARD}|$address"
++    }
++
++    private fun isAdapterProven(): Boolean {
++        val ctx = context ?: return false
++        return runCatching {
++            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_PROVEN_BT_ADAPTER, null)
++        }.getOrNull() == adapterProofKey()
++    }
++
++    private fun recordAdapterProof() {
++        val ctx = context ?: return
++        runCatching {
++            val key = adapterProofKey()
++            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
++            if (prefs.getString(KEY_PROVEN_BT_ADAPTER, null) != key) {
++                prefs.edit().putString(KEY_PROVEN_BT_ADAPTER, key).apply()
++                AppLog.i("CarPlayWireless: Bluetooth adapter carried RFCOMM data; the link check will not call it unreal")
++            }
++        }
++    }
++
+     companion object {
+         /** Apple iAP2 Accessory RFCOMM UUID (head unit listens on this). */
+         val UUID_IAP2_ACCESSORY: UUID = UUID.fromString("00000000-deca-fade-deca-deafdecacaff")
+@@ -146,12 +355,19 @@
+ 
+         /** Apple Wireless CarPlay Bluetooth RFCOMM service UUID. */
+         val UUID_CARPLAY_SERVICE: UUID = UUID.fromString("ec884348-cd41-40a2-9727-575d50bf1fd3")
++
++        private const val RFCOMM_CONNECT_TIMEOUT_MILLIS = 15_000L
++        private const val PREFS_NAME = "carplay_wireless"
++        private const val KEY_PROVEN_BT_ADAPTER = "proven_bluetooth_adapter"
++        private const val UNREAL_LOG_MARK = CarPlayBluetoothLinkCheck.UNREAL_MARK
+     }
+ }
+ 
+ /**
+- * Wraps an RFCOMM socket's streams in [BlockingDuplexByteStream] so [com.andrerinas.openheadunit.connection.carplaynative.iap2.Iap2Pump] can drive it.
+- * When the read side ends, it closes the socket: `isConnected` stays true until then. [onEnded] runs once per read end. [onData] runs per read.
++ * Wraps an RFCOMM socket's streams in [BlockingDuplexByteStream] so Iap2Pump can drive it.
++ * Follows DiPlay's `BluetoothRfcommDuplexStream`: bounded read queue (64 KiB), one daemon reader,
++ * typed failure logs, flush-refusal tolerance, and [onFirstByte] for the adapter-proof record.
++ * When the read side ends, it closes the socket: `isConnected` stays true until then. [onEnded] runs once.
+  */
+ internal class BluetoothDuplexStream(
+     private val input: InputStream,
+@@ -159,45 +375,99 @@
+     private val closeSocket: () -> Unit,
+     private val onEnded: () -> Unit,
+     private val onData: () -> Unit,
++    private val onFirstByte: () -> Unit = {},
++    private val log: (String) -> Unit = {},
+ ) : BlockingDuplexByteStream {
+     private val closed = AtomicBoolean(false)
++    private val ended = AtomicBoolean(false)
++    private val sendLock = Any()
++    @Volatile private var failure: IOException? = null
++    @Volatile private var flushAllowed = true
++    private val received = AtomicLong(0L)
++    private val readCalls = AtomicLong(0L)
+     private val rxQueue = LinkedBlockingQueue<ByteArray>(64)
+     private val reader = Thread({ readLoop() }, "carplay-bt-iap2-rx").apply { isDaemon = true; start() }
+ 
++    /** Bytes the peer has delivered so far; zero for as long as nothing answers. */
++    val bytesReceived: Long get() = received.get()
++    val isEnded: Boolean get() = ended.get()
++    val isClosed: Boolean get() = closed.get()
++
+     private fun readLoop() {
+-        val buf = ByteArray(1024)
++        val buf = ByteArray(8 * 1024)
++        var failureClass: String? = null
+         try {
+             while (!closed.get()) {
+                 val n = input.read(buf)
++                readCalls.incrementAndGet()
+                 if (n < 0) break
+                 if (n > 0) {
++                    val first = received.getAndAdd(n.toLong()) == 0L
+                     onData()
+                     rxQueue.put(buf.copyOf(n))
++                    if (first) runCatching { onFirstByte() }
+                 }
+             }
+-        } catch (_: IOException) {
+-            // Socket closed
++        } catch (e: IOException) {
++            if (!closed.get()) {
++                failure = e
++                failureClass = e.javaClass.simpleName
++            }
+         } catch (_: InterruptedException) {
+             // Closed
+         } finally {
++            ended.set(true)
+             closed.set(true)
+             runCatching { closeSocket() }
++            if (failureClass != null || readCalls.get() > 0L) {
++                runCatching {
++                    log(
++                        "Bluetooth RFCOMM reader result=${if (failureClass != null) "FAILED" else "ENDED"} " +
++                            "beforeFirstByte=${received.get() == 0L} readCalls=${readCalls.get()} " +
++                            "receivedBytes=${received.get()}${if (failureClass != null) " failureClass=$failureClass" else ""}",
++                    )
++                }
++            }
+             onEnded()
+         }
+     }
+ 
+     override fun send(data: ByteArray) {
+-        if (closed.get()) throw IOException("Bluetooth iAP2 stream closed")
+-        output.write(data)
+-        output.flush()
++        synchronized(sendLock) {
++            failure?.let { throw it }
++            if (closed.get()) throw IOException("Bluetooth iAP2 stream closed")
++            try {
++                output.write(data)
++                if (flushAllowed) flushOutput()
++            } catch (e: IOException) {
++                failure = e
++                runCatching { closeSocket() }
++                throw e
++            }
++        }
++    }
++
++    /**
++     * Android's socket flush polls the TIOCOUTQ ioctl. Some head units refuse that ioctl with EACCES
++     * although the write itself succeeded; the bytes are already queued, so stop flushing instead of failing.
++     */
++    private fun flushOutput() {
++        try {
++            output.flush()
++        } catch (e: IOException) {
++            if (!CarPlayBluetoothLinkCheck.refusedIoctl(e)) throw e
++            flushAllowed = false
++            runCatching { log("Bluetooth RFCOMM flush refused by the head unit; sending without flush") }
++        }
+     }
+ 
+-    // An empty array is the end of the stream; null would make the runner spin on a dead link.
++    // An empty array is the end of the stream; null means a quiet timeout.
+     override fun recv(maxBytes: Int, timeoutMillis: Long): ByteArray? {
+         if (closed.get() && rxQueue.isEmpty()) return ByteArray(0)
+         return try {
+             rxQueue.poll(timeoutMillis.coerceAtLeast(1L), TimeUnit.MILLISECONDS)
+         } catch (_: InterruptedException) {
++            Thread.currentThread().interrupt()
+             null
+         }
+     }
+@@ -206,6 +476,9 @@
+         if (!closed.compareAndSet(false, true)) return
+         runCatching { closeSocket() }
+         reader.interrupt()
++        if (Thread.currentThread() !== reader) {
++            runCatching { reader.join(1_000L) }
++        }
+     }
+ }
+ 
+@@ -238,6 +511,7 @@
+     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+     private val limitMs: Long = 3000L,
+     private val pollMs: Long = 100L,
++    private val onFirstByte: (S) -> Unit = {},
+ ) {
+     @Volatile var current: S? = null
+         private set
+@@ -275,14 +549,20 @@
+                 return LateDialPolicy.refusal(closed, false) ?: LateDialPolicy.Refusal.LINKED
+             }
+             try {
++                // Acquire both stream handles before any reader or iAP2 protocol thread starts (DiPlay does the same):
++                // some vendor sockets return null or throw from inputStream/outputStream after a "successful" connect.
+                 val (input, output) = open(sock)
+-                val stream = BluetoothDuplexStream(input, output, { closeLink(sock) }, { clearIf(sock) }, { markHeard(sock) })
++                val stream = BluetoothDuplexStream(
++                    input, output, { closeLink(sock) }, { clearIf(sock) }, { markHeard(sock) },
++                    onFirstByte = { onFirstByte(sock) },
++                    log = { log("$it") },
++                )
+                 onLink(sock, stream)
+                 if (!closed) return null
+                 stream.close()
+                 return LateDialPolicy.Refusal.CLOSED
+             } catch (e: Exception) {
+-                log("link setup failed (${e.message})")
++                log("link setup failed (${e.javaClass.simpleName}: ${e.message})")
+                 clearIf(sock)
+                 closeLink(sock)
+                 return LateDialPolicy.Refusal.FAILED
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayBluetoothLinkCheck.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayBluetoothLinkCheck.kt
+--- /dev/null
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayBluetoothLinkCheck.kt
+@@ -0,0 +1,72 @@
++package com.andrerinas.openheadunit.connection.carplaynative.wireless
++
++import java.io.IOException
++
++/**
++ * 移植自 DiPlay `transport/BluetoothLinkCheck.kt`：区分“真的 RFCOMM 链路”和“车机只是声称连上了”。
++ *
++ * 连到一台手机至少要经过寻呼、服务查询和信道建立，正常在数百毫秒以上；部分老车机把通话/音乐放在
++ * 厂商自己的蓝牙模块上，留给 Android 的适配器一调 `connect()` 就立刻返回成功，却一个字节也收不到
++ * （等待 iAP2 只会一直干等，重试也无法改变）。仅凭速度快不能定罪：真实协议栈也可能很快，所以
++ * 曾经真正收到过数据的适配器（[BluetoothAdapterProof]）永远不会被判定为假链路。
++ */
++object CarPlayBluetoothLinkCheck {
++    const val INSTANT_CONNECT_MILLIS = 50L
++    const val SILENCE_MILLIS = 12_000L
++    const val UNREAL_MARK = "connections that are not real"
++    const val NO_SOCKETS_MARK = "cannot open connections for apps"
++
++    enum class Verdict { PASSED, UNREAL, ADAPTER_PROVEN }
++    enum class Trigger(val label: String) { SILENCE("silence"), FAILURE("failure") }
++
++    fun looksUnreal(connectMillis: Long, bytesReceived: Long): Boolean =
++        connectMillis < INSTANT_CONNECT_MILLIS && bytesReceived == 0L
++
++    fun controlProvesUnreal(controlConnected: Boolean, controlMillis: Long): Boolean =
++        controlConnected && controlMillis < INSTANT_CONNECT_MILLIS
++
++    fun verdict(controlConnected: Boolean, controlMillis: Long, adapterProven: Boolean): Verdict = when {
++        !controlProvesUnreal(controlConnected, controlMillis) -> Verdict.PASSED
++        adapterProven -> Verdict.ADAPTER_PROVEN
++        else -> Verdict.UNREAL
++    }
++
++    /** How the attempt ends after [verdict], or null when the check adds nothing. */
++    fun failure(verdict: Verdict, trigger: Trigger, controlMillis: Long): IOException? = when (verdict) {
++        Verdict.PASSED -> null
++        Verdict.UNREAL -> IOException(
++            "Android Bluetooth on this head unit reports $UNREAL_MARK: " +
++                "a connection to a service no phone offers also succeeded in ${controlMillis}ms",
++        )
++        Verdict.ADAPTER_PROVEN -> when (trigger) {
++            Trigger.FAILURE -> null
++            Trigger.SILENCE -> IOException(
++                "Bluetooth RFCOMM link to the iPhone stayed silent for ${SILENCE_MILLIS}ms; " +
++                    "an earlier link on this adapter carried data, so the attempt is retried",
++            )
++        }
++    }
++
++    /** 车机蓝牙服务没有 socket manager（#709 类问题）：任何应用都打不开 RFCOMM，重试无意义。 */
++    fun socketServiceMissing(failure: Throwable): Boolean =
++        generateSequence(failure) { it.cause }.take(4).any {
++            val message = it.message.orEmpty()
++            (it is NullPointerException && "IBluetoothSocketManager" in message) ||
++                (it is IOException && "get socket manager failed" in message)
++        }
++
++    fun connectFailure(failure: Throwable, address: String): IOException = when {
++        socketServiceMissing(failure) -> IOException(
++            "Android Bluetooth on this head unit $NO_SOCKETS_MARK: its Bluetooth service has no socket manager",
++            failure,
++        )
++        failure is IOException -> failure
++        else -> IOException("Could not connect RFCOMM to $address", failure)
++    }
++
++    private val PERMISSION_ERRNO = Regex("\\bE(ACCES|PERM)\\b")
++
++    /** Android 的 socket flush 会调 TIOCOUTQ，有些车机（如 Ford SYNC+）拒绝该 ioctl 但数据实际已入队。 */
++    fun refusedIoctl(error: Throwable): Boolean =
++        generateSequence(error) { it.cause }.take(8).any { it.message?.contains(PERMISSION_ERRNO) == true }
++}
 diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayControlProbe.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayControlProbe.kt
 --- /dev/null
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayControlProbe.kt
@@ -1235,7 +1930,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
 +        port: Int,
 +        sourceAddress: Inet4Address?,
 +        deviceId: String,
-+        sourceVersion: String = "320.17",
++        sourceVersion: String = "950.7.1",
 +        maxAttempts: Int = MAX_ATTEMPTS,
 +        retryDelayMs: Long = RETRY_DELAY_MS,
 +        isCancelled: () -> Boolean = { false },
@@ -1289,6 +1984,30 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
 +        return line.toString("US-ASCII").removeSuffix("\r")
 +    }
 +}
+diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayMdnsResponder.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayMdnsResponder.kt
+--- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayMdnsResponder.kt
++++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayMdnsResponder.kt
+@@ -33,8 +33,9 @@
+         val pairingId: String,
+         val publicKeyHex: String,
+         val airPlayPort: Int = 7000,
+-        val sourceVersion: String = "320.17",
+-        val features: String = "0x4c140380,0x61",
++        val sourceVersion: String = "950.7.1",
++        // DiPlay's wireless AirPlay feature mask (0x615653aee2) formatted the way it puts it in TXT.
++        val features: String = "0x5653aee2,0x61",
+         val flags: String = "0x4",
+     )
+ 
+@@ -197,7 +198,7 @@
+             add("deviceid=${config.deviceIdMac}")
+             add("features=${config.features}")
+             add("model=${config.model}")
+-            add("protovers=1.0")
++            add("protovers=1.1")
+             add("flags=${config.flags}")
+             add("pi=${config.pairingId}")
+             add("srcvers=${config.sourceVersion}")
 diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLink.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLink.kt
 --- a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLink.kt
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessLink.kt
@@ -1325,7 +2044,15 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
  import com.andrerinas.openheadunit.connection.carplaynative.CarPlayIdentityFile
  import com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeInfo
  import com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeManager
-@@ -78,7 +80,8 @@
+@@ -26,6 +28,7 @@
+ import com.andrerinas.openheadunit.connection.carplaynative.airplay.AirPlayServer
+ import com.andrerinas.openheadunit.connection.carplaynative.airplay.AirPlayStorage
+ import com.andrerinas.openheadunit.connection.carplaynative.airplay.AirPlayTouchReport
++import com.andrerinas.openheadunit.connection.carplaynative.airplay.InfoPlist
+ import com.andrerinas.openheadunit.connection.carplaynative.iap2.Iap2Csm
+ import com.andrerinas.openheadunit.connection.carplaynative.iap2.Iap2FormatException
+ import com.andrerinas.openheadunit.connection.carplaynative.iap2.Iap2Frame
+@@ -78,7 +81,8 @@
      private val storage = AirPlayStorage(
          File(CarPlayIdentityFile.privateDir(appContext), "carplay/airplay"),
      )
@@ -1335,7 +2062,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
      private val base64: (String) -> ByteArray = { android.util.Base64.decode(it, android.util.Base64.DEFAULT) }
  
      private val running = AtomicBoolean(false)
-@@ -115,6 +118,8 @@
+@@ -115,6 +119,8 @@
  
      private var server: AirPlayServer? = null
      private var mdns: CarPlayMdnsResponder? = null
@@ -1344,7 +2071,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
      private var bluetooth: CarPlayBluetoothIap2? = null
      private var multicastLock: WifiManager.MulticastLock? = null
      private var p2pManager: WifiP2pManager? = null
-@@ -133,6 +138,8 @@
+@@ -133,6 +139,8 @@
      @Volatile private var targetPhoneMac: String? = null
      @Volatile private var targetPhoneUntilMs: Long = 0L
      @Volatile private var activeConfig: LinkConfig = LinkConfig(CarPlayWirelessLink.DEFAULT, "", "")
@@ -1353,7 +2080,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
  
      /** Set by a user exit, cleared by the next [start]: a WiFi join must not bring back what the user closed. */
      @Volatile var stoppedByUser: Boolean = false
-@@ -227,27 +234,77 @@
+@@ -227,27 +235,77 @@
          return true
      }
  
@@ -1394,8 +2121,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
          signerRevision = CarPlaySigners.revision.get()
 -        val signer = CarPlaySigners.create(appContext, base64)
 +        var signer = CarPlaySigners.create(appContext, base64)
-         if (signer == null) {
--            AppLog.i("CarPlayWireless: not started (no MFi signer is set up)")
++        if (signer == null) {
 +            // "Signer: none" on a unit without an MFi chip usually means the private identity files
 +            // were lost or damaged (an abrupt ACC-off during the first write, a cleared data folder).
 +            // Put the bundled offline identity back and try once more before giving up.
@@ -1406,7 +2132,8 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
 +            signer = CarPlaySigners.create(appContext, base64)
 +            if (signer != null) signerRevision = CarPlaySigners.revision.get()
 +        }
-+        if (signer == null) {
+         if (signer == null) {
+-            AppLog.i("CarPlayWireless: not started (no MFi signer is set up)")
 +            AppLog.w("CarPlayWireless: not started (no MFi signer is set up, even after restoring the bundled identity)")
              running.set(false)
 +            failProgress(appContext.getString(R.string.cp_wireless_fail_no_signer))
@@ -1434,7 +2161,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
          }
          if (generation.get() != startedAt) {
              AppLog.i("CarPlayWireless: start overtaken by a stop; this one builds nothing")
-@@ -256,6 +313,7 @@
+@@ -256,6 +314,7 @@
          if (wifi == null) {
              AppLog.w("CarPlayWireless: not started (no active Wi-Fi/AP IPv4 address, link ${config.link})")
              running.set(false)
@@ -1442,7 +2169,13 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
              return false
          }
          val (btMacBytes, hasRealBtMac) = resolveBluetoothMac()
-@@ -296,6 +354,11 @@
+@@ -292,10 +351,17 @@
+                     pairingId = identity.pairingId,
+                     publicKeyHex = publicKeyHex,
+                     airPlayPort = airPlayPort,
++                    sourceVersion = CarPlayNativeInfo.WIRELESS_SOURCE_VERSION,
++                    features = InfoPlist.featuresTxt(InfoPlist.CARPLAY_FEATURES),
+                 ),
                  bindAddress = wifi.ipv4,
                  onPhoneService = { svc ->
                      AppLog.i("CarPlayWireless: discovered iPhone mDNS service ${svc.instanceName} at ${svc.address.hostAddress}:${svc.port}")
@@ -1454,7 +2187,18 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
                  },
              )
              responder.start()
-@@ -318,10 +381,12 @@
+@@ -309,6 +375,10 @@
+                     onIap2Connected = { device, stream ->
+                         onBluetoothIap2Connected(device, stream, signer, btMacBytes, hasRealBtMac, macText, identity.pairingId, publicKeyHex)
+                     },
++                    context = appContext,
++                    onUnusable = { message ->
++                        AppLog.e("CarPlayWireless: Bluetooth unusable on this head unit: $message")
++                    },
+                 )
+                 if (bt.start()) {
+                     bluetooth = bt
+@@ -318,10 +388,12 @@
                  AppLog.w("CarPlayWireless: no Bluetooth adapter available; mDNS/AirPlay only")
              }
              CarPlayStatusTracker.setListening(true)
@@ -1467,7 +2211,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
              false
          }
      }
-@@ -360,6 +425,7 @@
+@@ -360,6 +432,7 @@
              phaseFlow.value = Phase.Idle
              endsFlow.value = endsFlow.value + 1
              mdns?.resetDiscovery()
@@ -1475,7 +2219,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
          }
          CarPlayStatusTracker.setLive(false)
          if (reason == CarPlayNativeManager.USER_EXIT) {
-@@ -367,6 +433,8 @@
+@@ -367,6 +440,8 @@
              // so the iPhone does not auto-reconnect 2 seconds later and can rejoin normal Wi-Fi.
              // Tapping "Start Wireless CarPlay" on the Home screen calls start() again cleanly.
              stoppedByUser = true
@@ -1484,7 +2228,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
              onUserStop()
              close()
          }
-@@ -387,6 +455,10 @@
+@@ -387,6 +462,10 @@
          server = null
          stopLocalHotspot()
          releaseMulticastLock()
@@ -1495,7 +2239,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
      }
  
      /** Clears any stale BT iAP2 handoff and refreshes mDNS discovery so an idle iPhone reconnects. */
-@@ -428,9 +500,17 @@
+@@ -428,9 +507,17 @@
          }
          if (wifi == null) {
              AppLog.w("CarPlayWireless: BT iAP2 from ${device.address} dropped (no active Wi-Fi)")
@@ -1513,7 +2257,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
          val runner = WirelessIap2Runner(
              stream = stream,
              signers = signer,
-@@ -443,11 +523,55 @@
+@@ -443,11 +530,55 @@
              airPlayPort = airPlayPort,
              wifi = wifi,
              clock = clock,
@@ -1569,7 +2313,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
      private inner class WirelessAirPlayEvents : AirPlayServer.Listener {
          override fun onControlConnectionAccepted(peer: String): Boolean {
              synchronized(sessionLock) {
-@@ -473,6 +597,7 @@
+@@ -473,6 +604,7 @@
  
          override fun onControlConnection(peer: String) {
              AppLog.i("CarPlayWireless: AirPlay control connection from $peer")
@@ -1577,7 +2321,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
              onRaiseScreen()
          }
  
-@@ -482,6 +607,7 @@
+@@ -482,6 +614,7 @@
  
          override fun onStreaming() {
              AppLog.i("CarPlayWireless: streaming live!")
@@ -1585,7 +2329,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
              phaseFlow.value = Phase.Streaming
          }
  
-@@ -665,9 +791,9 @@
+@@ -665,9 +798,9 @@
      }
  
      /** Waits for the named network as [waitForWifiNetwork] does; any refusal but a missing address ends it at once. */
@@ -1597,7 +2341,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
              when (val pick = resolveNamedNetwork(config)) {
                  is CarPlayWirelessLinkPolicy.Pick.Use -> return namedNetworkInfo(pick)
                  is CarPlayWirelessLinkPolicy.Pick.Refuse -> {
-@@ -710,12 +836,33 @@
+@@ -710,12 +843,33 @@
      @Suppress("DEPRECATION")
      private fun namedNetworkInfo(pick: CarPlayWirelessLinkPolicy.Pick.Use): WifiNetworkInfo {
          val ipv4 = InetAddress.getByName(pick.ipv4) as Inet4Address
@@ -1634,7 +2378,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
      }
  
      private fun resolveWifiNetwork(): WifiNetworkInfo? {
-@@ -748,6 +895,16 @@
+@@ -748,6 +902,16 @@
          val saved = prefs.getString(KEY_BT_MAC, null)
          parseMac(saved)?.let { return it to false }
  
@@ -1651,7 +2395,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
          val generated = ByteArray(6)
          SecureRandom().nextBytes(generated)
          generated[0] = ((generated[0].toInt() and 0xFC) or 0x02).toByte()
-@@ -755,6 +912,16 @@
+@@ -755,6 +919,16 @@
          return generated to false
      }
  
@@ -1668,7 +2412,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
      @SuppressLint("MissingPermission")
      private fun startBondedProbe(adapter: BluetoothAdapter, bt: CarPlayBluetoothIap2) {
          Thread({
-@@ -823,6 +990,13 @@
+@@ -823,6 +997,13 @@
          private val airPlayPort: Int,
          private val wifi: WifiNetworkInfo,
          private val clock: () -> Long,
@@ -1682,7 +2426,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
      ) {
          private val link = Iap2Link()
          private val framer = Iap2Csm.Framer()
-@@ -864,9 +1038,15 @@
+@@ -864,9 +1045,15 @@
                      flush()
                  }
              } catch (e: IOException) {
@@ -1700,7 +2444,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
              } finally {
                  runCatching { stream.close() }
              }
-@@ -886,7 +1066,9 @@
+@@ -886,7 +1073,9 @@
                      }
                      is Iap2Link.Event.FileTransfer -> Unit
                      is Iap2Link.Event.Dead -> {
@@ -1711,7 +2455,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
                          stop()
                          return
                      }
-@@ -899,6 +1081,7 @@
+@@ -899,6 +1088,7 @@
                  Iap2Messages.REQUEST_CERTIFICATE -> {
                      val cert = try { signers.identity().also { signer = it }.certificate() } catch (e: SignerException) {
                          AppLog.w("CarPlayWireless: MFi cert failed (${e.message})")
@@ -1719,7 +2463,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
                          stop()
                          return
                      }
-@@ -910,14 +1093,19 @@
+@@ -910,14 +1100,19 @@
                          (signer ?: throw SignerException("no certificate was read")).sign(challenge)
                      } catch (e: SignerException) {
                          AppLog.w("CarPlayWireless: MFi sign failed (${e.message})")
@@ -1740,7 +2484,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
                      stop()
                  }
                  Iap2Messages.START_IDENTIFICATION -> sendFrame(buildWirelessIdentification())
-@@ -931,6 +1119,7 @@
+@@ -931,6 +1126,7 @@
                          sendFrame(buildWirelessIdentification())
                      } else {
                          AppLog.w("CarPlayWireless: BT iAP2 identification rejected")
@@ -1748,7 +2492,7 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
                      }
                  }
                  Iap2Messages.REQUEST_WIFI_INFORMATION -> sendWifiInformation()
-@@ -994,8 +1183,10 @@
+@@ -994,8 +1190,10 @@
          private fun sendWifiInformation() {
              AppLog.i("CarPlayWireless: sending WiFiInformation (ssid='${wifi.ssid}', ch=${wifi.channel})")
              sendFrame(Iap2Messages.wifiInformation(wifi.ssid, wifi.passphrase, wifi.channel))
@@ -1759,6 +2503,15 @@ diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynati
          private var lastStartSentMs = 0L
  
          private fun sendStartWirelessSession(force: Boolean = false) {
+@@ -1010,7 +1208,7 @@
+                 passphrase = wifi.passphrase,
+                 deviceIdentifier = deviceIdMac,
+                 publicKey = publicKeyHex,
+-                sourceVersion = "320.17",
++                sourceVersion = CarPlayNativeInfo.WIRELESS_SOURCE_VERSION,
+                 channel = wifi.channel,
+             )
+             AppLog.i("CarPlayWireless: sending wireless StartSession (${wifi.addresses.joinToString(",")}:$airPlayPort, ssid='${wifi.ssid}')")
 diff -ruN a/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgress.kt carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgress.kt
 --- /dev/null
 +++ carplay-442/app/src/main/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayWirelessProgress.kt
@@ -4026,14 +4779,36 @@ diff -ruN a/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynati
  import org.junit.Test
  
  /**
-@@ -141,11 +143,25 @@
+@@ -130,24 +132,71 @@
+     @Test
+     fun wirelessMediaAudioAdvertisesType102AacAndWirelessModes() {
+         val cfg = Config(
+-            deviceName = "Unit", deviceId = "AA:BB:CC:DD:EE:FF", btMac = "11:22:33:44:55:66", sourceVersion = "320.17",
++            deviceName = "Unit", deviceId = "AA:BB:CC:DD:EE:FF", btMac = "11:22:33:44:55:66", sourceVersion = "950.7.1",
+             model = "Unit", manufacturer = "Maker", hevc = false, main = Display(1280, 720, viewArea = Insets()),
+             entertainmentSampleRate = 48000, disableAudioOutput = false, oemLabel = "App", rightHandDrive = false,
+             appearanceSetting = 1, offerMainHighMedia = true, offerOpus = false, wirelessMediaAudio = true,
+         )
+         val info = InfoPlist.build(cfg)
+-        assertEquals(PlistValue.Integer(InfoPlist.WIRELESS_FEATURES), info["features"])
++        // Aligned with DiPlay's working wireless stack: same features bitmask, same modes/latency tables.
++        assertEquals(PlistValue.Integer(0x615653aee2L), info["features"])
++        assertEquals(PlistValue.Integer(InfoPlist.CARPLAY_FEATURES), info["features"])
+         assertEquals(PlistValue.Bool(false), info["keepAliveLowPower"])
++        assertNull(info["protocolVersion"])
++        assertNull(info["limitedUI"])
          val formats = (info["audioFormats"] as PlistValue.Items).items.map { it as PlistValue.Dict }
          val media = formats.single { it["type"] == PlistValue.Integer(102) }
          assertEquals(PlistValue.Text("media"), media["audioType"])
 -        assertEquals(PlistValue.Integer(0xC0_0000L), media["audioOutputFormats"])
 +        assertEquals(PlistValue.Integer(0x80_0000L), media["audioOutputFormats"])
++        // Type 100 media is full-range LPCM (DiPlay), not just 44.1/48 kHz.
++        val media100 = formats.single { it["type"] == PlistValue.Integer(100) && it["audioType"] == PlistValue.Text("media") }
++        assertEquals(PlistValue.Integer(0x3fcL or 0xc000L), media100["audioOutputFormats"])
++        val default100 = formats.single { it["type"] == PlistValue.Integer(100) && it["audioType"] == PlistValue.Text("default") }
++        assertNotNull(default100["audioInputFormats"])
 +        // Every stream on a wireless session must name a codec the sink decodes (LPCM or AAC-LC),
-+        // never AAC-ELD: those packets are dropped and the session is silent.
++        // never AAC-ELD or Opus: those packets are dropped and the session is silent.
 +        for (entry in formats) for (key in listOf("audioOutputFormats", "audioInputFormats")) {
 +            val bits = entry[key]?.asLong ?: continue
 +            for (bit in 0 until 63) {
@@ -4041,18 +4816,116 @@ diff -ruN a/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynati
 +                assertNotNull("wireless ${entry["audioType"]} $key bit $bit", AirPlayAudioRouting.formatFor(1L shl bit).sinkFormat)
 +            }
 +        }
++        // DiPlay's flat zero-latency table, including type 102 "default".
          val latencies = (info["audioLatencies"] as PlistValue.Items).items.map { it as PlistValue.Dict }
++        assertEquals(9, latencies.size)
          val mediaLatency = latencies.single { it["type"] == PlistValue.Integer(102) }
-         assertEquals(PlistValue.Text("media"), mediaLatency["audioType"])
-         assertEquals(PlistValue.Integer(80_000L), mediaLatency["outputLatencyMicros"])
-+        // Every offered stream must have its matching latency entry, or iOS can drop the setup.
-+        val latencyKeys = latencies.map { it["type"] to it["audioType"] }.toSet()
-+        for (entry in formats) {
-+            assertTrue("wireless ${entry["audioType"]} latency entry missing", (entry["type"] to entry["audioType"]) in latencyKeys)
-+        }
-         val resources = ((info["modes"] as PlistValue.Dict)["resources"] as PlistValue.Items).items.map { it as PlistValue.Dict }
-         assertEquals(listOf(PlistValue.Integer(2), PlistValue.Integer(2)), resources.map { it["transferType"] })
+-        assertEquals(PlistValue.Text("media"), mediaLatency["audioType"])
+-        assertEquals(PlistValue.Integer(80_000L), mediaLatency["outputLatencyMicros"])
+-        val resources = ((info["modes"] as PlistValue.Dict)["resources"] as PlistValue.Items).items.map { it as PlistValue.Dict }
+-        assertEquals(listOf(PlistValue.Integer(2), PlistValue.Integer(2)), resources.map { it["transferType"] })
++        assertEquals(PlistValue.Text("default"), mediaLatency["audioType"])
++        assertEquals(PlistValue.Integer(0L), mediaLatency["outputLatencyMicros"])
++        for (entry in latencies) assertEquals(PlistValue.Integer(0L), entry["inputLatencyMicros"])
++        val modes = info["modes"] as PlistValue.Dict
++        val resources = (modes["resources"] as PlistValue.Items).items.map { it as PlistValue.Dict }
++        assertEquals(listOf(PlistValue.Integer(1), PlistValue.Integer(1)), resources.map { it["transferType"] })
++        val states = (modes["appStates"] as PlistValue.Items).items
++        assertEquals(PlistValue.Real(-1.0), (states[1] as PlistValue.Dict)["speechMode"])
++    }
++
++    @Test
++    fun featuresTxtMatchesDiplaysTxtFormat() {
++        assertEquals("0x5653aee2,0x61", InfoPlist.featuresTxt(InfoPlist.CARPLAY_FEATURES))
++        assertEquals("0x4", InfoPlist.featuresTxt(4L))
++    }
++
++    @Test
++    fun diplayWirelessFeaturesDropAudioWhenAudioOutputIsOff() {
++        val cfg = Config(
++            deviceName = "Unit", deviceId = "AA:BB:CC:DD:EE:FF", btMac = "11:22:33:44:55:66", sourceVersion = "950.7.1",
++            model = "Unit", manufacturer = "Maker", hevc = false, main = Display(1280, 720, viewArea = Insets()),
++            entertainmentSampleRate = 48000, disableAudioOutput = true, oemLabel = "App", rightHandDrive = false,
++            appearanceSetting = 1, offerMainHighMedia = true, offerOpus = false, wirelessMediaAudio = true,
++        )
++        val info = InfoPlist.build(cfg)
++        assertEquals(
++            PlistValue.Integer(InfoPlist.CARPLAY_FEATURES and InfoPlist.CARPLAY_AUDIO_FEATURES.inv()),
++            info["features"],
++        )
++        assertNull(info["audioFormats"])
++        assertNull(info["audioLatencies"])
      }
+ 
+     @Test
+diff -ruN a/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayBluetoothLinkCheckTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayBluetoothLinkCheckTest.kt
+--- /dev/null
++++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayBluetoothLinkCheckTest.kt
+@@ -0,0 +1,64 @@
++package com.andrerinas.openheadunit.connection.carplaynative.wireless
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNotNull
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++import java.io.IOException
++
++class CarPlayBluetoothLinkCheckTest {
++
++    @Test
++    fun `instant connect without bytes looks unreal, slow or answered links do not`() {
++        assertTrue(CarPlayBluetoothLinkCheck.looksUnreal(17L, 0L))
++        assertFalse(CarPlayBluetoothLinkCheck.looksUnreal(17L, 1L))
++        assertFalse(CarPlayBluetoothLinkCheck.looksUnreal(400L, 0L))
++    }
++
++    @Test
++    fun `control connect to a service no phone offers decides the verdict`() {
++        assertEquals(
++            CarPlayBluetoothLinkCheck.Verdict.UNREAL,
++            CarPlayBluetoothLinkCheck.verdict(controlConnected = true, controlMillis = 11L, adapterProven = false),
++        )
++        assertEquals(
++            CarPlayBluetoothLinkCheck.Verdict.ADAPTER_PROVEN,
++            CarPlayBluetoothLinkCheck.verdict(controlConnected = true, controlMillis = 11L, adapterProven = true),
++        )
++        assertEquals(
++            CarPlayBluetoothLinkCheck.Verdict.PASSED,
++            CarPlayBluetoothLinkCheck.verdict(controlConnected = false, controlMillis = 300L, adapterProven = false),
++        )
++        assertEquals(
++            CarPlayBluetoothLinkCheck.Verdict.PASSED,
++            CarPlayBluetoothLinkCheck.verdict(controlConnected = true, controlMillis = 300L, adapterProven = false),
++        )
++    }
++
++    @Test
++    fun `only an unreal verdict stops retries, a proven adapter retries a silent link`() {
++        assertNotNull(CarPlayBluetoothLinkCheck.failure(CarPlayBluetoothLinkCheck.Verdict.UNREAL, CarPlayBluetoothLinkCheck.Trigger.SILENCE, 11L))
++        assertNull(CarPlayBluetoothLinkCheck.failure(CarPlayBluetoothLinkCheck.Verdict.PASSED, CarPlayBluetoothLinkCheck.Trigger.SILENCE, 300L))
++        assertNull(CarPlayBluetoothLinkCheck.failure(CarPlayBluetoothLinkCheck.Verdict.ADAPTER_PROVEN, CarPlayBluetoothLinkCheck.Trigger.FAILURE, 11L))
++        assertNotNull(CarPlayBluetoothLinkCheck.failure(CarPlayBluetoothLinkCheck.Verdict.ADAPTER_PROVEN, CarPlayBluetoothLinkCheck.Trigger.SILENCE, 11L))
++    }
++
++    @Test
++    fun `socket service missing failure is recognised and wrapped`() {
++        val npe = NullPointerException("IBluetoothSocketManager.connectSocket failed")
++        assertTrue(CarPlayBluetoothLinkCheck.socketServiceMissing(npe))
++        val wrapped = CarPlayBluetoothLinkCheck.connectFailure(npe, "AA:BB:CC:DD:EE:FF")
++        assertTrue(wrapped.message!!.contains(CarPlayBluetoothLinkCheck.NO_SOCKETS_MARK))
++        val io = IOException("read failed")
++        assertEquals(io, CarPlayBluetoothLinkCheck.connectFailure(io, "AA:BB:CC:DD:EE:FF"))
++    }
++
++    @Test
++    fun `permission ioctl refusal is detected`() {
++        assertTrue(CarPlayBluetoothLinkCheck.refusedIoctl(IOException("ioctl failed: EACCES (Permission denied)")))
++        assertTrue(CarPlayBluetoothLinkCheck.refusedIoctl(IOException("flush", IOException("ioctl failed: EPERM"))))
++        assertFalse(CarPlayBluetoothLinkCheck.refusedIoctl(IOException("Broken pipe")))
++    }
++}
 diff -ruN a/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayControlProbeTest.kt carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayControlProbeTest.kt
 --- /dev/null
 +++ carplay-442/app/src/test/java/com/andrerinas/openheadunit/connection/carplaynative/wireless/CarPlayControlProbeTest.kt

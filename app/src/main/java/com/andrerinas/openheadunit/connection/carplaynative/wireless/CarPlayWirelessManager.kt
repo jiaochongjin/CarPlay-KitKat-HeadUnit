@@ -28,6 +28,7 @@ import com.andrerinas.openheadunit.connection.carplaynative.SignerException
 import com.andrerinas.openheadunit.connection.carplaynative.airplay.AirPlayServer
 import com.andrerinas.openheadunit.connection.carplaynative.airplay.AirPlayStorage
 import com.andrerinas.openheadunit.connection.carplaynative.airplay.AirPlayTouchReport
+import com.andrerinas.openheadunit.connection.carplaynative.airplay.InfoPlist
 import com.andrerinas.openheadunit.connection.carplaynative.iap2.Iap2Csm
 import com.andrerinas.openheadunit.connection.carplaynative.iap2.Iap2FormatException
 import com.andrerinas.openheadunit.connection.carplaynative.iap2.Iap2Frame
@@ -350,6 +351,8 @@ class CarPlayWirelessManager(
                     pairingId = identity.pairingId,
                     publicKeyHex = publicKeyHex,
                     airPlayPort = airPlayPort,
+                    sourceVersion = CarPlayNativeInfo.WIRELESS_SOURCE_VERSION,
+                    features = InfoPlist.featuresTxt(InfoPlist.CARPLAY_FEATURES),
                 ),
                 bindAddress = wifi.ipv4,
                 onPhoneService = { svc ->
@@ -371,6 +374,10 @@ class CarPlayWirelessManager(
                     isBusy = { isLive || aaSessionLive() || isDeferred() },
                     onIap2Connected = { device, stream ->
                         onBluetoothIap2Connected(device, stream, signer, btMacBytes, hasRealBtMac, macText, identity.pairingId, publicKeyHex)
+                    },
+                    context = appContext,
+                    onUnusable = { message ->
+                        AppLog.e("CarPlayWireless: Bluetooth unusable on this head unit: $message")
                     },
                 )
                 if (bt.start()) {
@@ -1201,7 +1208,7 @@ class CarPlayWirelessManager(
                 passphrase = wifi.passphrase,
                 deviceIdentifier = deviceIdMac,
                 publicKey = publicKeyHex,
-                sourceVersion = "320.17",
+                sourceVersion = CarPlayNativeInfo.WIRELESS_SOURCE_VERSION,
                 channel = wifi.channel,
             )
             AppLog.i("CarPlayWireless: sending wireless StartSession (${wifi.addresses.joinToString(",")}:$airPlayPort, ssid='${wifi.ssid}')")

@@ -132,20 +132,29 @@ class InfoPlistTest {
     @Test
     fun wirelessMediaAudioAdvertisesType102AacAndWirelessModes() {
         val cfg = Config(
-            deviceName = "Unit", deviceId = "AA:BB:CC:DD:EE:FF", btMac = "11:22:33:44:55:66", sourceVersion = "320.17",
+            deviceName = "Unit", deviceId = "AA:BB:CC:DD:EE:FF", btMac = "11:22:33:44:55:66", sourceVersion = "950.7.1",
             model = "Unit", manufacturer = "Maker", hevc = false, main = Display(1280, 720, viewArea = Insets()),
             entertainmentSampleRate = 48000, disableAudioOutput = false, oemLabel = "App", rightHandDrive = false,
             appearanceSetting = 1, offerMainHighMedia = true, offerOpus = false, wirelessMediaAudio = true,
         )
         val info = InfoPlist.build(cfg)
-        assertEquals(PlistValue.Integer(InfoPlist.WIRELESS_FEATURES), info["features"])
+        // Aligned with DiPlay's working wireless stack: same features bitmask, same modes/latency tables.
+        assertEquals(PlistValue.Integer(0x615653aee2L), info["features"])
+        assertEquals(PlistValue.Integer(InfoPlist.CARPLAY_FEATURES), info["features"])
         assertEquals(PlistValue.Bool(false), info["keepAliveLowPower"])
+        assertNull(info["protocolVersion"])
+        assertNull(info["limitedUI"])
         val formats = (info["audioFormats"] as PlistValue.Items).items.map { it as PlistValue.Dict }
         val media = formats.single { it["type"] == PlistValue.Integer(102) }
         assertEquals(PlistValue.Text("media"), media["audioType"])
         assertEquals(PlistValue.Integer(0x80_0000L), media["audioOutputFormats"])
+        // Type 100 media is full-range LPCM (DiPlay), not just 44.1/48 kHz.
+        val media100 = formats.single { it["type"] == PlistValue.Integer(100) && it["audioType"] == PlistValue.Text("media") }
+        assertEquals(PlistValue.Integer(0x3fcL or 0xc000L), media100["audioOutputFormats"])
+        val default100 = formats.single { it["type"] == PlistValue.Integer(100) && it["audioType"] == PlistValue.Text("default") }
+        assertNotNull(default100["audioInputFormats"])
         // Every stream on a wireless session must name a codec the sink decodes (LPCM or AAC-LC),
-        // never AAC-ELD: those packets are dropped and the session is silent.
+        // never AAC-ELD or Opus: those packets are dropped and the session is silent.
         for (entry in formats) for (key in listOf("audioOutputFormats", "audioInputFormats")) {
             val bits = entry[key]?.asLong ?: continue
             for (bit in 0 until 63) {
@@ -153,17 +162,41 @@ class InfoPlistTest {
                 assertNotNull("wireless ${entry["audioType"]} $key bit $bit", AirPlayAudioRouting.formatFor(1L shl bit).sinkFormat)
             }
         }
+        // DiPlay's flat zero-latency table, including type 102 "default".
         val latencies = (info["audioLatencies"] as PlistValue.Items).items.map { it as PlistValue.Dict }
+        assertEquals(9, latencies.size)
         val mediaLatency = latencies.single { it["type"] == PlistValue.Integer(102) }
-        assertEquals(PlistValue.Text("media"), mediaLatency["audioType"])
-        assertEquals(PlistValue.Integer(80_000L), mediaLatency["outputLatencyMicros"])
-        // Every offered stream must have its matching latency entry, or iOS can drop the setup.
-        val latencyKeys = latencies.map { it["type"] to it["audioType"] }.toSet()
-        for (entry in formats) {
-            assertTrue("wireless ${entry["audioType"]} latency entry missing", (entry["type"] to entry["audioType"]) in latencyKeys)
-        }
-        val resources = ((info["modes"] as PlistValue.Dict)["resources"] as PlistValue.Items).items.map { it as PlistValue.Dict }
-        assertEquals(listOf(PlistValue.Integer(2), PlistValue.Integer(2)), resources.map { it["transferType"] })
+        assertEquals(PlistValue.Text("default"), mediaLatency["audioType"])
+        assertEquals(PlistValue.Integer(0L), mediaLatency["outputLatencyMicros"])
+        for (entry in latencies) assertEquals(PlistValue.Integer(0L), entry["inputLatencyMicros"])
+        val modes = info["modes"] as PlistValue.Dict
+        val resources = (modes["resources"] as PlistValue.Items).items.map { it as PlistValue.Dict }
+        assertEquals(listOf(PlistValue.Integer(1), PlistValue.Integer(1)), resources.map { it["transferType"] })
+        val states = (modes["appStates"] as PlistValue.Items).items
+        assertEquals(PlistValue.Real(-1.0), (states[1] as PlistValue.Dict)["speechMode"])
+    }
+
+    @Test
+    fun featuresTxtMatchesDiplaysTxtFormat() {
+        assertEquals("0x5653aee2,0x61", InfoPlist.featuresTxt(InfoPlist.CARPLAY_FEATURES))
+        assertEquals("0x4", InfoPlist.featuresTxt(4L))
+    }
+
+    @Test
+    fun diplayWirelessFeaturesDropAudioWhenAudioOutputIsOff() {
+        val cfg = Config(
+            deviceName = "Unit", deviceId = "AA:BB:CC:DD:EE:FF", btMac = "11:22:33:44:55:66", sourceVersion = "950.7.1",
+            model = "Unit", manufacturer = "Maker", hevc = false, main = Display(1280, 720, viewArea = Insets()),
+            entertainmentSampleRate = 48000, disableAudioOutput = true, oemLabel = "App", rightHandDrive = false,
+            appearanceSetting = 1, offerMainHighMedia = true, offerOpus = false, wirelessMediaAudio = true,
+        )
+        val info = InfoPlist.build(cfg)
+        assertEquals(
+            PlistValue.Integer(InfoPlist.CARPLAY_FEATURES and InfoPlist.CARPLAY_AUDIO_FEATURES.inv()),
+            info["features"],
+        )
+        assertNull(info["audioFormats"])
+        assertNull(info["audioLatencies"])
     }
 
     @Test

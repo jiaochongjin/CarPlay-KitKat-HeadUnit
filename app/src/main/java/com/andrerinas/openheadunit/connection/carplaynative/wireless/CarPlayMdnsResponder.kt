@@ -33,8 +33,9 @@ class CarPlayMdnsResponder(
         val pairingId: String,
         val publicKeyHex: String,
         val airPlayPort: Int = 7000,
-        val sourceVersion: String = "320.17",
-        val features: String = "0x4c140380,0x61",
+        val sourceVersion: String = "950.7.1",
+        // DiPlay's wireless AirPlay feature mask (0x615653aee2) formatted the way it puts it in TXT.
+        val features: String = "0x5653aee2,0x61",
         val flags: String = "0x4",
     )
 
@@ -197,7 +198,7 @@ class CarPlayMdnsResponder(
             add("deviceid=${config.deviceIdMac}")
             add("features=${config.features}")
             add("model=${config.model}")
-            add("protovers=1.0")
+            add("protovers=1.1")
             add("flags=${config.flags}")
             add("pi=${config.pairingId}")
             add("srcvers=${config.sourceVersion}")

@@ -2,7 +2,7 @@
 
 > 基于开源项目 [open-headunit](https://github.com/andreknieriem/open-headunit)（4.3.0-beta1，commit `6b15bdc`）魔改的 **Android 4.4.2（API 19）车机用无线 CarPlay 接收端**。
 >
-> **状态：测试版（真机首测可连上；v1.0.0.0 已修复无声/音量键/卡顿待复测；v1.0.0.8 待实车复测：参考 DiPlay 修复无线连接（车机热点未开时按设置自动拉起并读取系统实际热点配置、发现 iPhone 控制服务后主动发 `/ctrl-int/1/connect` 探测）；v1.0.0.7 新增「垃圾清理」界面；v1.0.0.6 新增「清理内存」界面与首页/设置入口（实时显示内存占用、一键清缓存并结束后台应用，保护本应用与蓝牙/电话/SystemUI）；v1.0.0.5 首页显示无线 CarPlay 连接进度与失败原因；车机名称默认 长安 锐程CC；1.0.0.2 修复二次连接失败、内置身份自检自愈、无线延迟表补全、默认车机热点 ca/123456789）。** CarPlay 完全由本 App 纯软件实现，**非 Apple 认证**，与 Apple Inc.、Google LLC 无任何隶属或背书关系。
+> **状态：测试版（真机首测可连上；v1.0.0.0 已修复无声/音量键/卡顿待复测；v1.0.0.9 待实车复测：蓝牙传输按 DiPlay 加固（15 秒连接超时、先取流、64 KiB 读队列、flush 拒绝容错、50ms 假链路对照检测与适配器证明）、无线投屏协议参数对齐 DiPlay（features `0x615653aee2`、`protovers=1.1`、`sourceVersion=950.7.1`、modes/音频表）；v1.0.0.8 参考 DiPlay 修复无线连接（车机热点未开时按设置自动拉起并读取系统实际热点配置、主动 `/ctrl-int/1/connect` 探测）；v1.0.0.7 新增「垃圾清理」界面；v1.0.0.6 新增「清理内存」界面与首页/设置入口（实时显示内存占用、一键清缓存并结束后台应用，保护本应用与蓝牙/电话/SystemUI）；v1.0.0.5 首页显示无线 CarPlay 连接进度与失败原因；车机名称默认 长安 锐程CC；1.0.0.2 修复二次连接失败、内置身份自检自愈、无线延迟表补全、默认车机热点 ca/123456789）。** CarPlay 完全由本 App 纯软件实现，**非 Apple 认证**，与 Apple Inc.、Google LLC 无任何隶属或背书关系。
 >
 > **真机首测记录**：v4.4.2-test 已在长安锐程 CC 2020 款（非蓝鲸版）inCall 3.0 车机上成功连上无线 CarPlay 并显示画面；反馈问题为「没有声音 / 音量加减会暂停音乐 / 点击界面很卡」，v1.0.0.0 针对这三项修复，仍为测试版，待实车复测。
 
@@ -47,10 +47,10 @@
 ```bash
 # 只构建 github flavor（4.4.2 车机可用；playstore flavor 需要 API 21+，装不上）
 ./gradlew :app:assembleGithubRelease --no-daemon -x lint
-# 产物：app/build/outputs/apk/github/release/com.carplay.kitkat_1.0.0.8.apk
+# 产物：app/build/outputs/apk/github/release/com.carplay.kitkat_1.0.0.9.apk
 
 # 发布命名规则：软件版本号在前（四段式，从 1.0.0.0 起），Android 版本标识放在末尾，例如
-#   CarPlay车机版-v1.0.0.8-测试版-Android4.4.2.apk
+#   CarPlay车机版-v1.0.0.9-测试版-Android4.4.2.apk
 
 # 可选：单元测试（本机未能在 4GB 内存限制下跑完）
 ./gradlew :app:testGithubDebugUnitTest --no-daemon
@@ -77,6 +77,7 @@ app/src/main/res/mipmap-*/ic_launcher*.png # 新启动图标
 
 | 版本 | 状态 | 内容 |
 |---|---|---|
+| v1.0.0.9-test | 测试版（待实车复测） | 蓝牙与无线投屏协议按 DiPlay 对齐：蓝牙出站 15 秒连接超时、先取输入/输出流、64 KiB 读队列、flush 被拒容错、首字节/失败类型诊断、瞬间静默链路随机 UUID 对照检测（假蓝牙停止重试，曾收到过数据的适配器记录证明）；无线 `_airplay._tcp` TXT 与 `/info` 使用 DiPlay 特性位 `0x615653aee2`、`protovers=1.1`、`sourceVersion=950.7.1`，modes/audioLatencies/audioFormats 对齐 DiPlay，移除 `protocolVersion`/`limitedUI` |
 | v1.0.0.8-test | 测试版（待实车复测） | 参考 DiPlay 修复无线连接：车机热点模式首轮等待失败后按设置 SSID/密码（默认 ca/123456789）自动开启热点，并读取系统实际热点配置为准；发现 iPhone `_carplay-ctrl._tcp` 后主动发送 `GET /ctrl-int/1/connect`（最多 7 次 / 1.5 秒间隔 / 3 秒超时，绑定热点源地址），过程写入日志 |
 | v1.0.0.7-test | 测试版（待实车复测） | 新增「垃圾清理」界面：后台扫描公共存储并按类别列出临时/日志文件、APK 残留、空文件夹（默认勾选）、缩略图缓存与其他应用外部缓存（默认不勾选），支持单项/整类勾选、二次确认删除、展示释放空间并自动重扫；首页「垃圾清理」磁贴、设置 → 调试入口；结果写入日志 |
 | v1.0.0.6-test | 测试版（待实车复测） | 车机卡顿优化：新增「清理内存」界面（实时内存占用 + 一键清缓存/结束后台应用，保护本应用、蓝牙、电话、SystemUI）；首页侧栏「内存清理」磁贴、设置 → 调试「内存清理」入口；清理结果写入日志 |

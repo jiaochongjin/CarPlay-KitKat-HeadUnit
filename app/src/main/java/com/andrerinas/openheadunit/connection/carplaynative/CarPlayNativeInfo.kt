@@ -81,7 +81,7 @@ data class CarPlayNativeOptions(
 /** The /info input of a session. Stage 2 plays media in LPCM only, so it offers no HEVC, no cluster, no AAC on 102 and no Opus. */
 object CarPlayNativeInfo {
     const val SOURCE_VERSION = "950.7.1"
-    const val WIRELESS_SOURCE_VERSION = "320.17"
+    const val WIRELESS_SOURCE_VERSION = "950.7.1"
     private const val ENTERTAINMENT_SAMPLE_RATE = 48_000
 
     fun config(

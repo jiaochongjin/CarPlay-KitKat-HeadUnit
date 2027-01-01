@@ -61,7 +61,7 @@ object CarPlayControlProbe {
         port: Int,
         sourceAddress: Inet4Address?,
         deviceId: String,
-        sourceVersion: String = "320.17",
+        sourceVersion: String = "950.7.1",
         maxAttempts: Int = MAX_ATTEMPTS,
         retryDelayMs: Long = RETRY_DELAY_MS,
         isCancelled: () -> Boolean = { false },

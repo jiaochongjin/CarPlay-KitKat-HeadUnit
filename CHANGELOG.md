@@ -1,5 +1,13 @@
 # Changelog
 
+### 1.0.0.9-test · 测试版 — CarPlay 车机版（Android 4.4.2）
+- 按 DiPlay 对齐「蓝牙传输」与「无线投屏协议」：
+  - **蓝牙（移植 DiPlay `BluetoothRfcommDuplexStream` / `BluetoothLinkCheck` / `connectBluetoothSocket`）**：出站直连已配对 iPhone 的 iAP2 Device UUID（`…cafe`），连接限时 15 秒（超时关 socket 解除阻塞）；连接前/后记录蓝牙快照（bondState、缓存服务数量、是否缓存 iAP2 服务）；连接返回后先在启动读线程与 iAP2 前同时取到输入/输出流，空流按类型化错误记录；读队列上限 64 KiB / 8 KiB 分块、单守护读线程、首字节/读取次数/失败类型写入日志；`flush()` 被车机以 EACCES/EPERM 拒绝时改为不再 flush 继续发送
+  - **蓝牙假链路检测**：连接耗时 < 50ms 且 12 秒内未收到任何字节时，后台用随机服务 UUID 做对照连接；对照也瞬间“成功”且该适配器从未收到过数据时判定为车机假蓝牙（日志 `connections that are not real`，停止继续重试并通过回调提示）；曾收到过数据的适配器会记录证明，静默链路仅关闭后重试
+  - **无线投屏栈参数对齐 DiPlay**：无线模式下 `_airplay._tcp` TXT 与 `/info` 统一使用 DiPlay 的特性位 `0x615653aee2`（格式 `0x5653aee2,0x61`）、`protovers=1.1`、`sourceVersion=950.7.1`（iAP2 无线 `StartSession` 与 `/ctrl-int/1/connect` 探测的 `User-Agent: AirPlay/950.7.1` 同步）；`/info` 的 `modes` 改为 DiPlay 的完整资源 + appStates 表，`audioLatencies` 改为 DiPlay 的零延迟表，`audioFormats` 改为 DiPlay 无线格式表（type 100 `media` 为完整 LPCM，type 102 `media` 为 AAC-LC，仍不声明本栈无法解码的 AAC-ELD/Opus）；不再发送 DiPlay 没有的 `protocolVersion`/`limitedUI` 字段；有线模式的 `/info` 保持原样（LIVI 向量单测不受影响）
+  - 新增单测 `CarPlayBluetoothLinkCheckTest`，更新 `InfoPlistTest` 的无线断言；新增 `wireless/CarPlayBluetoothLinkCheck.kt`
+- 版本号 `1.0.0.9`（versionCode 452），可直接覆盖 1.0.0.8（451）；仍为测试版，待实车复测
+
 ### 1.0.0.8-test · 测试版 — CarPlay 车机版（Android 4.4.2）
 - 参考 DiPlay 修复无线 CarPlay 连接可靠性（重点针对「车机热点」模式）：
   - **车机热点未开时主动拉起**：`WifiNetworkInfo` 命名网络首轮等待（约 1.5 秒）未找到设置的热点后，调用新增 `CarHotspotController.ensureHotspot`，优先以隐藏 API `setWifiApEnabled(WifiConfiguration, true)` 按设置里的 SSID / 密码（默认 `ca` / `123456789`，WPA2-PSK/CCMP）配置并开启车机热点，失败回退现有 `HotspotManager`，随后再等待约 6 秒；不再直接以「未连接到网络」失败
