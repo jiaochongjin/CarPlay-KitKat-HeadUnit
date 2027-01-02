@@ -448,6 +448,7 @@ class CarPlayNativeManager(
                 if (closed) throw Cancelled()
                 video.hookKeyframeRequests { reason -> airplay?.requestKeyframe(reason) }
                 audio.open()
+                runCatching { audio.takeOver() }
                 sinksOpen = true
             }
 

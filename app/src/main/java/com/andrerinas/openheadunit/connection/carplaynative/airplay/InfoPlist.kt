@@ -49,7 +49,7 @@ object InfoPlist {
         val rightHandDrive: Boolean,
         val appearanceSetting: Long,
         val offerMainHighMedia: Boolean,
-        /** Stage 2 plays PCM only, so production passes false. */
+        /** Adds the Opus bits to the type 100/101 wireless offer; production passes true for wireless (decoded in software). */
         val offerOpus: Boolean,
         /** Wireless CarPlay advertises type 102 `media` in AAC-LC (44.1 & 48 kHz) with a matching latency entry. */
         val wirelessMediaAudio: Boolean = false,
@@ -286,9 +286,12 @@ object InfoPlist {
 
     /**
      * DiPlay `AirPlayInfoPlist.audioFormats()` for the wireless session: LPCM (8–48 kHz) on every type
-     * 100/101 stream, AAC-LC on type 102 `media` only, no AAC-ELD. Opus is offered only when this build
-     * can decode it ([offerOpus], false here). The stack also decodes AAC-LC on 102 only, so the offer
-     * stays within what `AirPlayAudioRouting` handles.
+     * 100/101 stream, Opus on the default/alert/telephony/speechRecognition/101-default entries, AAC-LC
+     * on type 102 `media` only, no AAC-ELD. Opus is offered only when this build can decode it
+     * ([offerOpus], true for wireless: `OpusPcmDecoder` turns it into 48 kHz mono PCM). Without the
+     * Opus bits an iPhone over Wi-Fi rejects the PCM-only offer and opens no audio stream at all
+     * (DiPlay BYD_NAVIGATION.md, Monjaro Wi-Fi observation). The stack decodes AAC-LC on 102 and Opus
+     * on 100/101, so the offer stays within what `AirPlayAudioRouting` handles.
      */
     private fun carplayAudioFormats(
         entertainmentRate: Int,

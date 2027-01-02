@@ -102,8 +102,9 @@ android {
         // 1.0.0.2：修复二次连接失败（内置离线身份自检/自愈、无线音频延迟表补全、重装后蓝牙 MAC 保持稳定）。
         // 1.0.0.3：车机在 iPhone CarPlay 中显示的名称不再写死 Open Headunit，跟随「显示名称」设置，默认应用名 CarPlay 车机版。
         // 1.0.0.10：优化车机卡顿——日志默认关闭（日志页可一键开启）、流畅模式（24 帧 + 0.75× 分辨率）、触控 MOVE 合帧发送。
-        versionCode = 453
-        versionName = "1.0.0.10"
+        // 1.0.1.0：功能新增位 +1、Bug 位归零（按《版本说明》四段式 主版本.框架更新.功能新增.Bug更新；不再只加最后一位）——新增音频输出能力：无线 /info 按 DiPlay 声明 Opus 并软件解码（iPhone 拒绝 PCM-only 无线音频报价）；会话开始强制接管音频（MainUI 功放交还 + 音频焦点 + 媒体音量）。
+        versionCode = 454
+        versionName = "1.0.1.0"
         setProperty("archivesBaseName", "${applicationId}_${versionName}")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         multiDexEnabled = true

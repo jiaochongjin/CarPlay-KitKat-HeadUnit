@@ -153,6 +153,10 @@ class InfoPlistTest {
         assertEquals(PlistValue.Integer(0x3fcL or 0xc000L), media100["audioOutputFormats"])
         val default100 = formats.single { it["type"] == PlistValue.Integer(100) && it["audioType"] == PlistValue.Text("default") }
         assertNotNull(default100["audioInputFormats"])
+        // Wireless must include the Opus bits (0x70000000), as DiPlay does: an iPhone over Wi-Fi refuses a
+        // PCM-only offer and opens no audio stream at all. Opus is decoded in software (OpusPcmDecoder).
+        assertEquals(PlistValue.Integer(0x3fcL or 0xc000L or 0x7000_0000L), default100["audioOutputFormats"])
+        assertEquals(PlistValue.Integer(0x154L or 0x4000L or 0x7000_0000L), default100["audioInputFormats"])
         // Every stream on a wireless session must name a codec the sink decodes (LPCM or AAC-LC),
         // never AAC-ELD or Opus: those packets are dropped and the session is silent.
         for (entry in formats) for (key in listOf("audioOutputFormats", "audioInputFormats")) {

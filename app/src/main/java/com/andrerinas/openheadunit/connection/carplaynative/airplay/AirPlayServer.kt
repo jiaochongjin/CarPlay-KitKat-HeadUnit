@@ -80,6 +80,7 @@ class AirPlayServer(
     private val maxX = (info.main.widthPixels and 0xffff).toInt()
     private val maxY = (info.main.heightPixels and 0xffff).toInt()
     private val touchLogged = AtomicBoolean(false)
+    private val recordLogged = AtomicBoolean(false)
     private val keyframeLogged = AtomicBoolean(false)
 
     /** Binds the control listener and returns its port. Call once. */
@@ -301,11 +302,14 @@ class AirPlayServer(
                 }
             }
             Route.Info -> {
-                AppLog.i("CarPlayNative: /info sent (audio=${!info.disableAudioOutput}, rate=${info.entertainmentSampleRate}, wirelessMedia=${info.wirelessMediaAudio})")
+                AppLog.i("CarPlayNative: /info sent (audio=${!info.disableAudioOutput}, rate=${info.entertainmentSampleRate}, wirelessMedia=${info.wirelessMediaAudio}, opus=${info.offerOpus}, display=${info.main.widthPixels}x${info.main.heightPixels}@${info.main.fps})")
                 Rtsp.Response(headers = listOf("Content-Type" to RtspRoutes.CONTENT_PLIST), body = InfoPlist.encode(info))
             }
             Route.Setup -> setup(request)
-            Route.Record -> Rtsp.Response(headers = listOf("Audio-Latency" to "0"))
+            Route.Record -> {
+                if (recordLogged.compareAndSet(false, true)) AppLog.i("CarPlayNative: RECORD received (audio session active)")
+                Rtsp.Response(headers = listOf("Audio-Latency" to "0"))
+            }
             Route.Teardown -> teardown(request)
             Route.Command -> {
                 val type = (decode(request.body) as? PlistValue.Dict)?.get("type")?.asText

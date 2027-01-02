@@ -68,6 +68,16 @@ class CarPlayNativeInfoTest {
     }
 
     @Test
+    fun `wireless config offers Opus and wired does not`() {
+        val wired = CarPlayNativeInfo.config(product, "AA:BB:CC:DD:EE:FF", 1920, 720, 160, wireless = false)
+        val wireless = CarPlayNativeInfo.config(product, "AA:BB:CC:DD:EE:FF", 1920, 720, 160, wireless = true)
+        assertFalse(wired.offerOpus)
+        assertTrue(wired.offerMainHighMedia.not())
+        assertTrue(wireless.offerOpus)
+        assertTrue(wireless.offerMainHighMedia)
+    }
+
+    @Test
     fun `scaledEven keeps dimensions even and at least two`() {
         assertEquals(768, CarPlayNativeInfo.scaledEven(1024, 75))
         assertEquals(450, CarPlayNativeInfo.scaledEven(600, 75))

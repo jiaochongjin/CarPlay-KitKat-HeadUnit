@@ -4,8 +4,9 @@ import com.andrerinas.openheadunit.aap.protocol.Channel
 import com.andrerinas.openheadunit.connection.carplaybox.CarPlayBoxAudioFormat
 
 /**
- * Where an AirPlay audio stream plays and what its format bits mean. Stage 2 plays every type 100
- * stream on the media channel, whatever its `audioType`, type 101 on the navigation channel, and linear PCM only.
+ * Where an AirPlay audio stream plays and what its format bits mean. Every type 100 stream plays
+ * on the media channel, whatever its `audioType`, and type 101 on the navigation channel. LPCM and
+ * AAC-LC go straight to the sink; Opus is decoded in software (Concentus, 48 kHz mono PCM) before it.
  * Follows xcertplay airplay/AudioStream.kt `AudioStreamCodec` and LIVI (https://github.com/f-io/LIVI) `stack.rs`.
  */
 object AirPlayAudioRouting {
@@ -16,13 +17,19 @@ object AirPlayAudioRouting {
     enum class Codec { LPCM, AAC_LC, AAC_ELD, OPUS }
 
     class Format(val codec: Codec, val sampleRate: Int, val channels: Int) {
-        /** The sink format for LPCM and AAC-LC streams, null for codecs we do not decode. */
+        /** The sink format: LPCM and AAC-LC as sent, Opus after software decode at 48 kHz mono PCM. Null for AAC-ELD. */
         val sinkFormat: CarPlayBoxAudioFormat.Format?
             get() = when (codec) {
                 Codec.LPCM -> CarPlayBoxAudioFormat.Format(sampleRate, channels, isAac = false)
                 Codec.AAC_LC -> CarPlayBoxAudioFormat.Format(sampleRate, channels, isAac = true)
-                Codec.AAC_ELD, Codec.OPUS -> null
+                Codec.OPUS -> CarPlayBoxAudioFormat.Format(OPUS_DECODE_RATE, OPUS_DECODE_CHANNELS, isAac = false)
+                Codec.AAC_ELD -> null
             }
+
+        companion object {
+            const val OPUS_DECODE_RATE = 48_000
+            const val OPUS_DECODE_CHANNELS = 1
+        }
     }
 
     private const val AAC_LC_44K_STEREO = 0x40_0000L

@@ -89,7 +89,10 @@ class AirPlayAudioRoutingTest {
         for (bits in listOf(0x1000_0000L, 0x2000_0000L, 0x4000_0000L)) {
             val opus = AirPlayAudioRouting.formatFor(bits)
             assertEquals(Codec.OPUS, opus.codec)
-            assertNull(opus.sinkFormat)
+            // Opus is decoded in software to 48 kHz mono PCM before the sink.
+            assertEquals(48_000, opus.sinkFormat!!.sampleRate)
+            assertEquals(1, opus.sinkFormat!!.channels)
+            assertEquals(false, opus.sinkFormat!!.isAac)
         }
         for (bits in listOf(0x0100_0000L, 0x0200_0000L, 0x0400_0000L, 0x0800_0000L, 0x1_0000_0000L)) {
             val eld = AirPlayAudioRouting.formatFor(bits)

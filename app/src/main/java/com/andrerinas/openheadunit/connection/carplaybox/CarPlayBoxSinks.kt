@@ -5,6 +5,8 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import com.andrerinas.openheadunit.aap.protocol.AudioConfigs
 import com.andrerinas.openheadunit.aap.protocol.Channel
 import com.andrerinas.openheadunit.decoder.audio.AudioDecoder
@@ -27,6 +29,8 @@ interface BoxVideoSink {
 
 interface BoxAudioSink {
     fun open()
+    /** Take the head unit's speakers and audio focus when a session starts, before the first audio packet. */
+    fun takeOver() {}
     fun configure(channel: Int, format: CarPlayBoxAudioFormat.Format)
     fun write(channel: Int, buf: ByteArray, off: Int, len: Int)
     fun close()
@@ -74,6 +78,8 @@ class VideoDecoderBoxSink(private val videoDecoder: VideoDecoder) : BoxVideoSink
 interface BoxAudioFocus {
     /** [carUsage] non-null asks with that usage instead of the one [stream] maps to. */
     fun request(stream: Int, focusGain: Int, carUsage: AudioRoutingPolicy.CarUsage? = null)
+    /** Session-start takeover: vendor speaker handback, focus gain and an audible media volume. */
+    fun takeOver(stream: Int) {}
     fun abandon()
 }
 
@@ -90,12 +96,36 @@ class AndroidBoxAudioFocus(context: Context) : BoxAudioFocus {
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val lock = Any()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var reacquireAttempts = 0
+    private var reacquireScheduled = false
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
-        AppLog.i("CarPlayAudioFocus: focus change=$change")
+        AppLog.i("CarPlayAudioFocus: focus change=$change active=${activeStream != null}")
+        if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) scheduleReacquire()
     }
     private var activeRequest: Any? = null // AudioFocusRequest on API 26+
     private var activeStream: Int? = null
     private var activeGain: Int? = null
+
+    override fun takeOver(stream: Int) {
+        val am = audioManager ?: return
+        // 1. Vendor speaker handback. On com.ts.MainUI units the stock radio/stock screen keeps the
+        // speakers until MainUI work mode is set to 0 (Android). Do it even if the user did not
+        // enable the Tengshi device profile: CarPlay audio is requested explicitly.
+        TsMainUiAudioChannel.takeOver(appContext, "CarPlay audio takeover")
+        // 2. Make sure the media stream is not muted or at zero, then grab permanent focus.
+        val max = runCatching { am.getStreamMaxVolume(stream) }.getOrDefault(0)
+        val before = runCatching { am.getStreamVolume(stream) }.getOrDefault(0)
+        val muted = runCatching { am.isStreamMute(stream) }.getOrDefault(false)
+        if (muted) runCatching { am.setStreamMute(stream, false) }
+        if (before <= 0 && max > 0) {
+            val target = maxOf(1, max * TAKEOVER_VOLUME_PERCENT / 100)
+            runCatching { am.setStreamVolume(stream, target, 0) }
+        }
+        val after = runCatching { am.getStreamVolume(stream) }.getOrDefault(0)
+        AppLog.i("CarPlayAudioFocus: takeover stream=$stream volume=$before->$after/$max muted=$muted mainUi=${TsMainUiAudioChannel.isPresent(appContext)}")
+        request(stream, AudioManager.AUDIOFOCUS_GAIN, null)
+    }
 
     override fun request(stream: Int, focusGain: Int, carUsage: AudioRoutingPolicy.CarUsage?) {
         val am = audioManager ?: return
@@ -125,14 +155,39 @@ class AndroidBoxAudioFocus(context: Context) : BoxAudioFocus {
             }
             activeStream = stream
             activeGain = focusGain
+            if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED && focusGain == AudioManager.AUDIOFOCUS_GAIN) reacquireAttempts = 0
             AppLog.i("CarPlayAudioFocus: request stream=$stream${carUsage?.let { " usage=${it.usage}" } ?: ""} gain=$focusGain -> ${if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) "GRANTED" else "FAILED ($result)"}")
             TsMainUiAudioChannel.restore(appContext, "CarPlay audio", true)
         }
     }
 
+    /** The stock radio or another app took focus back: ask again a few times while the session still owns the stream. */
+    private fun scheduleReacquire() {
+        val am = audioManager ?: return
+        val stream: Int
+        synchronized(lock) {
+            if (activeStream == null || activeGain != AudioManager.AUDIOFOCUS_GAIN || reacquireAttempts >= MAX_REACQUIRE || reacquireScheduled) return
+            stream = activeStream!!
+            reacquireScheduled = true
+        }
+        mainHandler.postDelayed({
+            synchronized(lock) {
+                reacquireScheduled = false
+                if (activeStream != stream || activeGain != AudioManager.AUDIOFOCUS_GAIN || reacquireAttempts >= MAX_REACQUIRE) return@postDelayed
+                reacquireAttempts++
+                abandonLocked(am)
+            }
+            AppLog.i("CarPlayAudioFocus: focus lost, re-requesting stream=$stream attempt=$reacquireAttempts/$MAX_REACQUIRE")
+            request(stream, AudioManager.AUDIOFOCUS_GAIN, null)
+        }, REACQUIRE_DELAY_MS)
+    }
+
     override fun abandon() {
         val am = audioManager ?: return
+        mainHandler.removeCallbacksAndMessages(null)
         synchronized(lock) {
+            reacquireScheduled = false
+            reacquireAttempts = 0
             if (activeStream == null && activeRequest == null) return
             abandonLocked(am)
             AppLog.i("CarPlayAudioFocus: abandoned")
@@ -150,6 +205,13 @@ class AndroidBoxAudioFocus(context: Context) : BoxAudioFocus {
         activeStream = null
         activeGain = null
     }
+
+    private companion object {
+        const val MAX_REACQUIRE = 4
+        const val REACQUIRE_DELAY_MS = 700L
+        /** If the media stream is at zero when CarPlay takes over, raise it to this share of max. */
+        const val TAKEOVER_VOLUME_PERCENT = 60
+    }
 }
 
 class AudioDecoderBoxSink(
@@ -163,6 +225,12 @@ class AudioDecoderBoxSink(
     override fun open() {
         if (!settings.enableAudioSink) return
         session = audioDecoder.openSession(AudioDecoder.PlaybackCallbacks())
+    }
+
+    override fun takeOver() {
+        if (!settings.enableAudioSink) return
+        val stream = AudioConfigs.stream(Channel.ID_AUD, settings)
+        focus.takeOver(stream)
     }
 
     override fun configure(channel: Int, format: CarPlayBoxAudioFormat.Format) {

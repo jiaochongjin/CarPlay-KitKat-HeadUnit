@@ -86,7 +86,7 @@ data class CarPlayNativeOptions(
     }
 }
 
-/** The /info input of a session. Stage 2 plays media in LPCM only, so it offers no HEVC, no cluster, no AAC on 102 and no Opus. */
+/** The /info input of a session. No HEVC or cluster; wireless offers AAC-LC on 102 media and Opus on the type 100/101 streams (decoded in software). */
 object CarPlayNativeInfo {
     const val SOURCE_VERSION = "950.7.1"
     const val WIRELESS_SOURCE_VERSION = "950.7.1"
@@ -140,7 +140,9 @@ object CarPlayNativeInfo {
             rightHandDrive = options.rightHandDrive,
             appearanceSetting = 1,
             offerMainHighMedia = wireless,
-            offerOpus = false,
+            // Wireless CarPlay refuses a PCM-only audio offer and then opens no audio stream at all; DiPlay offers
+            // Opus on the type 100/101 streams and AAC-LC on 102 media. Opus is decoded in software (Concentus).
+            offerOpus = wireless,
             wirelessMediaAudio = wireless,
         )
     }

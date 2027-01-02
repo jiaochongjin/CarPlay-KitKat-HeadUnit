@@ -56,6 +56,17 @@ object TsMainUiAudioChannel {
         request(context, reason)
     }
 
+    /**
+     * CarPlay 强制接管：只要车机上有 MainUI 服务，就不等设备适配开关，直接把功放切回 Android。
+     * 系统没有 MainUI 时什么都不做（日志仍会记录 present=false 供排查）。
+     */
+    fun takeOver(context: Context, reason: String) {
+        val present = isPresent(context)
+        AppLog.i("TsMainUiAudioChannel: force takeover requested ($reason), mainUiPresent=$present")
+        if (!present) return
+        request(context, reason)
+    }
+
     internal fun request(context: Context, reason: String) {
         val request = Request(context.applicationContext, reason)
         synchronized(this) {

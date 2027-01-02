@@ -175,6 +175,7 @@ internal class AudioReceiver(
     private val resources: Resources,
 ) {
     private val opener = AudioPacketOpener(key)
+    private val opus = if (format.codec == AirPlayAudioRouting.Codec.OPUS) OpusPcmDecoder() else null
     private var foreignLogged = false
     private var unalignedPcmLogged = false
 
@@ -188,6 +189,8 @@ internal class AudioReceiver(
     }
 
     private fun receive(socket: AirPlayUdpEndpoint) {
+        // Audio must not wait behind video decoding or UI work on these low-end head units.
+        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO) }
         val sinkFormat = format.sinkFormat
         val buffer = ByteArray(DATAGRAM_BYTES)
         while (true) {
@@ -201,14 +204,19 @@ internal class AudioReceiver(
             when (opened) {
                 is AudioPacketOpener.Result.Opened -> {
                     if (formats.needsConfigure(channel, sinkFormat)) {
-                        val codecTag = if (sinkFormat.isAac) " AAC" else ""
+                        val codecTag = when (format.codec) {
+                            AirPlayAudioRouting.Codec.AAC_LC -> " AAC"
+                            AirPlayAudioRouting.Codec.OPUS -> " OPUS->PCM"
+                            else -> ""
+                        }
                         AppLog.i("CarPlayNative: audio $streamType $audioType ${sinkFormat.sampleRate}Hz/${sinkFormat.channels}$codecTag")
                         sink.configure(channel, sinkFormat)
                     }
-                    val bytes = if (format.codec == AirPlayAudioRouting.Codec.LPCM) {
-                        AudioPacketOpener.swapS16InPlace(opened.payload)
-                    } else {
-                        opened.payload
+                    val bytes = when (format.codec) {
+                        AirPlayAudioRouting.Codec.LPCM -> AudioPacketOpener.swapS16InPlace(opened.payload)
+                        AirPlayAudioRouting.Codec.AAC_LC -> opened.payload
+                        AirPlayAudioRouting.Codec.OPUS -> opus?.decodeToPcm16Le(opened.payload, opened.payload.size) ?: continue
+                        AirPlayAudioRouting.Codec.AAC_ELD -> continue
                     }
                     try {
                         sink.write(channel, bytes, 0, bytes.size)

@@ -592,6 +592,7 @@ class CarPlayWirelessManager(
                 sessionActive = true
                 video.hookKeyframeRequests { reason -> server?.requestKeyframe(reason) }
                 audio.open()
+                runCatching { audio.takeOver() }
                 isLive = true
                 phaseFlow.value = Phase.AirPlay
                 CarPlayStatusTracker.setLive(

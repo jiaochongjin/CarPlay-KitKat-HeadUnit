@@ -1,3 +1,15 @@
+### 1.0.1.0-test · 测试版 · 2027-01-02 — CarPlay 车机版（Android 4.4.2）
+- 修复「连上画面但没有声音」（日志显示 `/info` 后 iPhone 只 SETUP 了 screen 流，没有开任何音频流；车机自带收音机有声音）：
+  - **无线 `/info` 按 DiPlay 声明 Opus**：`offerOpus = wireless`，type 100 的 default/alert/telephony/speechRecognition 与 type 101 default 同时声明 PCM + Opus（`0x70000000`），type 102 media 仍为 AAC-LC。DiPlay 实测：iPhone 在 Wi-Fi 下会拒绝 PCM-only 的无线音频报价，直接不开音频流、把音乐/提示音/通话留在手机自己身上；加入 Opus 位后才会正常 SETUP 音频流
+  - **Opus 软件解码**：引入 Concentus（纯 Java Opus 解码库，BSD 许可，`org/concentus/LICENSE`）；新增 `OpusPcmDecoder` 把 type 100/101 的 Opus 负载解成 48 kHz 单声道 PCM16 LE 后交给现有 `AudioDecoderBoxSink` 播放（Android 4.4 没有系统 Opus 解码器）；音频接收线程设为 `THREAD_PRIORITY_AUDIO`
+  - **会话开始强制接管声音**（`CarPlayAudioFocus.takeOver`，无线/有线 CarPlay 会话一开始就执行，不等第一包音频）：
+    - 车机有 `com.ts.MainUI` 时无条件请求功放交还（`TsMainUiAudioChannel.takeOver`，MainUI work mode 置 0 切到 Android 音源），不再要求先开启 Tengshi 设备适配；
+    - 立即申请 `AUDIOFOCUS_GAIN` 永久焦点；若媒体流被静音则取消静音，若音量为 0 则提到最大音量的 60%；
+    - 运行中若焦点被收音机等抢走（`AUDIOFOCUS_LOSS` / `LOSS_TRANSIENT`），700ms 后自动重新申请，最多 4 次
+  - **诊断日志**：`/info sent` 增加 `opus=true/false` 与显示尺寸；首次收到 `RECORD` 记录 `RECORD received (audio session active)`；Opus 首包解码、`CarPlayAudioFocus: takeover ... mainUi=...`、`TsMainUiAudioChannel: force takeover ... mainUiPresent=...` 都会写入应用日志（需先在日志页开启日志）
+  - 新增/更新单测：`AirPlayAudioRoutingTest`（Opus 位映射为 48 kHz 单声道 PCM 输出）、`InfoPlistTest`（无线 default 100 必须带 Opus 位）、`CarPlayNativeInfoTest`（无线 offerOpus=true，有线 false）
+- 版本号 `1.0.1.0`（versionCode 454），可直接覆盖 1.0.0.10（453）；仍为测试版，待实车复测
+
 # Changelog
 
 ### 1.0.0.10-test · 测试版 — CarPlay 车机版（Android 4.4.2）
