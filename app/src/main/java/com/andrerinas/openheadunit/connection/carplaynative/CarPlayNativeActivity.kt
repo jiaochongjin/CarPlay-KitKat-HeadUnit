@@ -45,6 +45,7 @@ class CarPlayNativeActivity : CarPlayScreenActivity() {
         override fun onReceive(context: Context, intent: Intent) {
             val event = IntentCompat.getParcelableExtra(intent, KeyIntent.extraEvent, KeyEvent::class.java) ?: return
             if (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP) {
+                AppLog.i("CarPlayNativeActivity: broadcast key=${event.keyCode} action=${event.action}")
                 dispatchCarPlayKey(event.keyCode, event.action == KeyEvent.ACTION_DOWN)
             }
         }
@@ -275,6 +276,7 @@ class CarPlayNativeActivity : CarPlayScreenActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP) {
             if (handleLocalVolumeKey(event)) return true
+            AppLog.i("CarPlayNativeActivity: key=${event.keyCode} action=${event.action}")
             if (dispatchCarPlayKey(event.keyCode, event.action == KeyEvent.ACTION_DOWN)) return true
         }
         return super.dispatchKeyEvent(event)
@@ -315,6 +317,7 @@ class CarPlayNativeActivity : CarPlayScreenActivity() {
         val report = CarPlayHidInput.reportForKey(
             keyCode, isDown, settings.mediaKeyRouting, btLink, settings.keyBindings,
         ) ?: return false
+        AppLog.i("CarPlayNativeActivity: HID key=$keyCode down=$isDown uid=${report.uid} data=${report.bytes.joinToString(",")}")
         return if (usingWireless) {
             wirelessManager?.sendHidReport(report.uid, report.bytes) == true
         } else {

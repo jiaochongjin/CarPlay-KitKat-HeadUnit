@@ -5,8 +5,6 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import com.andrerinas.openheadunit.aap.protocol.AudioConfigs
 import com.andrerinas.openheadunit.aap.protocol.Channel
 import com.andrerinas.openheadunit.decoder.audio.AudioDecoder
@@ -96,12 +94,10 @@ class AndroidBoxAudioFocus(context: Context) : BoxAudioFocus {
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val lock = Any()
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private var reacquireAttempts = 0
-    private var reacquireScheduled = false
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        // Never fight another app for focus: re-requesting on loss made the head unit's stock
+        // radio / Bluetooth media service switch sources back and forth, pausing CarPlay music.
         AppLog.i("CarPlayAudioFocus: focus change=$change active=${activeStream != null}")
-        if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) scheduleReacquire()
     }
     private var activeRequest: Any? = null // AudioFocusRequest on API 26+
     private var activeStream: Int? = null
@@ -130,8 +126,11 @@ class AndroidBoxAudioFocus(context: Context) : BoxAudioFocus {
     override fun request(stream: Int, focusGain: Int, carUsage: AudioRoutingPolicy.CarUsage?) {
         val am = audioManager ?: return
         synchronized(lock) {
-            // Avoid redundant requests if we already hold permanent gain on the same stream.
-            if (activeGain == AudioManager.AUDIOFOCUS_GAIN && activeStream == stream && focusGain == AudioManager.AUDIOFOCUS_GAIN) {
+            // One session-level permanent request: never downgrade GAIN for guidance/system streams
+            // and never abandon/re-request the same stream (focus ping-pong pauses head-unit media).
+            if (activeGain == AudioManager.AUDIOFOCUS_GAIN &&
+                (activeStream == stream || focusGain != AudioManager.AUDIOFOCUS_GAIN)
+            ) {
                 return
             }
             abandonLocked(am)
@@ -155,39 +154,14 @@ class AndroidBoxAudioFocus(context: Context) : BoxAudioFocus {
             }
             activeStream = stream
             activeGain = focusGain
-            if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED && focusGain == AudioManager.AUDIOFOCUS_GAIN) reacquireAttempts = 0
             AppLog.i("CarPlayAudioFocus: request stream=$stream${carUsage?.let { " usage=${it.usage}" } ?: ""} gain=$focusGain -> ${if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) "GRANTED" else "FAILED ($result)"}")
             TsMainUiAudioChannel.restore(appContext, "CarPlay audio", true)
         }
     }
 
-    /** The stock radio or another app took focus back: ask again a few times while the session still owns the stream. */
-    private fun scheduleReacquire() {
-        val am = audioManager ?: return
-        val stream: Int
-        synchronized(lock) {
-            if (activeStream == null || activeGain != AudioManager.AUDIOFOCUS_GAIN || reacquireAttempts >= MAX_REACQUIRE || reacquireScheduled) return
-            stream = activeStream!!
-            reacquireScheduled = true
-        }
-        mainHandler.postDelayed({
-            synchronized(lock) {
-                reacquireScheduled = false
-                if (activeStream != stream || activeGain != AudioManager.AUDIOFOCUS_GAIN || reacquireAttempts >= MAX_REACQUIRE) return@postDelayed
-                reacquireAttempts++
-                abandonLocked(am)
-            }
-            AppLog.i("CarPlayAudioFocus: focus lost, re-requesting stream=$stream attempt=$reacquireAttempts/$MAX_REACQUIRE")
-            request(stream, AudioManager.AUDIOFOCUS_GAIN, null)
-        }, REACQUIRE_DELAY_MS)
-    }
-
     override fun abandon() {
         val am = audioManager ?: return
-        mainHandler.removeCallbacksAndMessages(null)
         synchronized(lock) {
-            reacquireScheduled = false
-            reacquireAttempts = 0
             if (activeStream == null && activeRequest == null) return
             abandonLocked(am)
             AppLog.i("CarPlayAudioFocus: abandoned")
@@ -207,8 +181,6 @@ class AndroidBoxAudioFocus(context: Context) : BoxAudioFocus {
     }
 
     private companion object {
-        const val MAX_REACQUIRE = 4
-        const val REACQUIRE_DELAY_MS = 700L
         /** If the media stream is at zero when CarPlay takes over, raise it to this share of max. */
         const val TAKEOVER_VOLUME_PERCENT = 60
     }
@@ -239,7 +211,9 @@ class AudioDecoderBoxSink(
         // Car usages replace the stream choices; see AudioRoutingPolicy. Null keeps the streams.
         val carUsage = if (settings.usesCarAudioUsages) AudioRoutingPolicy.carOutput(channel) else null
         val stream = carUsage?.legacyStream ?: AudioConfigs.stream(channel, settings)
-        focus.request(stream, focusGainFor(channel), carUsage)
+        // Media stream owns the session's single permanent focus request; guidance/system channels
+        // share the same output and must not downgrade or abandon it.
+        if (channel == Channel.ID_AUD) focus.request(stream, focusGainFor(channel), carUsage)
         val offset = when (channel) {
             Channel.ID_AUD -> settings.mediaVolumeOffset
             Channel.ID_AU1 -> settings.guidanceVolumeOffset

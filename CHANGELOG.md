@@ -1,3 +1,10 @@
+### 1.0.1.1-test · 测试版 · 2027-01-02 — CarPlay 车机版（Android 4.4.2）
+- 修复「播放音乐自动暂停」（Bug 更新；承接 1.0.1.0 的音频接管逻辑）：
+  - **取消音频焦点来回抢占**：CarPlay 的 102 音乐流和 101 提示流共用媒体流输出，但 101 配流时按 `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` 重新申请焦点，旧逻辑会先 `abandon` 掉音乐的永久焦点，随后 102 再抢回；现改为整个会话只由媒体通道（`ID_AUD`）申请一次 `AUDIOFOCUS_GAIN`，提示/系统通道不再降级或释放焦点
+  - **取消焦点丢失后自动重申请**：删除 `AUDIOFOCUS_LOSS` / `LOSS_TRANSIENT` 后 700ms 重申请、最多 4 次的循环，避免车机收音机/MainUI/蓝牙媒体服务收到反复焦点与音源切换而触发暂停；`takeOver` 保留会话开始时的 MainUI 功放交还、解除静音/补音量与首次 `AUDIOFOCUS_GAIN`
+  - **媒体键诊断日志**：`CarPlayNativeActivity` 记录界面按键、广播按键与转发给 iPhone 的 HID 报告（`key=...`、`broadcast key=...`、`HID key=... uid=... data=...`），用于区分是焦点切换引起的暂停还是车机注入了暂停键
+- 版本号 `1.0.1.1`（versionCode 455），可直接覆盖 1.0.1.0（454）；仍为测试版，待实车复测
+
 ### 1.0.1.0-test · 测试版 · 2027-01-02 — CarPlay 车机版（Android 4.4.2）
 - 修复「连上画面但没有声音」（日志显示 `/info` 后 iPhone 只 SETUP 了 screen 流，没有开任何音频流；车机自带收音机有声音）：
   - **无线 `/info` 按 DiPlay 声明 Opus**：`offerOpus = wireless`，type 100 的 default/alert/telephony/speechRecognition 与 type 101 default 同时声明 PCM + Opus（`0x70000000`），type 102 media 仍为 AAC-LC。DiPlay 实测：iPhone 在 Wi-Fi 下会拒绝 PCM-only 的无线音频报价，直接不开音频流、把音乐/提示音/通话留在手机自己身上；加入 Opus 位后才会正常 SETUP 音频流
