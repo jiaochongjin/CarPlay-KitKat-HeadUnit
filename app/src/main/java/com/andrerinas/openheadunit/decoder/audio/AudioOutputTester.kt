@@ -20,35 +20,51 @@ object AudioOutputTester {
 
     data class Result(val backend: Backend, val underruns: Int, val fallbackReason: String?)
 
-    fun play(settings: Settings, seconds: Double = 1.0): Result {
+    fun play(
+        settings: Settings,
+        seconds: Double = 1.0,
+        streamOverride: Int? = null,
+        backendOverride: Backend? = null,
+    ): Result {
         val tone = AudioTestTone.stereo(seconds)
-        val useAAudio = AudioOutputPolicy.useAAudio(
-            Build.VERSION.SDK_INT,
-            settings.mediaAudioStream,
-            settings.attachHwDspEqualizer,
-            settings.useAAudioOutput,
-        )
+        val stream = streamOverride ?: settings.mediaAudioStream
+        val attachHwDsp = settings.attachHwDspEqualizer
+        val useAAudio = when (backendOverride) {
+            Backend.AAUDIO -> true
+            Backend.AUDIOTRACK -> false
+            null -> AudioOutputPolicy.useAAudio(
+                Build.VERSION.SDK_INT,
+                stream,
+                attachHwDsp,
+                settings.useAAudioOutput,
+            )
+        }
         if (useAAudio) {
             try {
                 return playWith(AAudioPcmOutput(), Backend.AAUDIO, tone, null)
             } catch (e: Exception) {
-                return playOnAudioTrack(settings, tone, e.message ?: e.javaClass.simpleName)
+                return playOnAudioTrack(stream, attachHwDsp, tone, e.message ?: e.javaClass.simpleName)
             } catch (e: LinkageError) {
-                return playOnAudioTrack(settings, tone, e.message ?: e.javaClass.simpleName)
+                return playOnAudioTrack(stream, attachHwDsp, tone, e.message ?: e.javaClass.simpleName)
             }
         }
-        return playOnAudioTrack(settings, tone, null)
+        return playOnAudioTrack(stream, attachHwDsp, tone, null)
     }
 
-    private fun playOnAudioTrack(settings: Settings, tone: ShortArray, reason: String?): Result =
+    private fun playOnAudioTrack(
+        stream: Int,
+        attachHwDsp: Boolean,
+        tone: ShortArray,
+        reason: String?,
+    ): Result =
         playWith(
-            AudioTrackPcmOutput(settings.mediaAudioStream, settings.attachHwDspEqualizer),
+            AudioTrackPcmOutput(stream, attachHwDsp),
             Backend.AUDIOTRACK,
             tone,
             reason,
         ).also {
             if (reason != null) {
-                AppLog.w("AudioOutputTester: AAudio failed, using AudioTrack: $reason")
+                AppLog.w("AudioOutputTester: AAudio failed, using AudioTrack stream=$stream: $reason")
             }
         }
 

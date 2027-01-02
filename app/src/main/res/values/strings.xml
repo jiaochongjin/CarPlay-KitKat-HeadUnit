@@ -2328,8 +2328,13 @@
     <string name="av_test_close">Back</string>
     <string name="av_test_entry_desc">Force audio takeover, play a test tone, and test SurfaceView / TextureView video with the projection decoder</string>
     <string name="av_test_audio_title">Audio</string>
-    <string name="av_test_audio_hint">Force takeover switches the amplifier to Android (MainUI work mode 0), unmutes, raises media volume to at least 60% and requests AUDIOFOCUS_GAIN, then plays a test tone for about 3 seconds.</string>
-    <string name="av_test_audio_state">Volume %1$d/%2$d · %3$s · MainUI %4$s · output %5$s</string>
+    <string name="av_test_audio_hint">Choose the output audio module (including head-unit vendor streams) and output backend below for this test only; settings are not changed. Force takeover switches the amplifier to Android (MainUI work mode 0), unmutes, raises the selected stream volume to at least 60% and requests AUDIOFOCUS_GAIN, then plays a test tone for about 3 seconds.</string>
+    <string name="av_test_output_stream">Output audio module</string>
+    <string name="av_test_output_backend">Output backend</string>
+    <string name="av_test_backend_auto">Auto (current setting)</string>
+    <string name="av_test_backend_aaudio">AAudio (experimental)</string>
+    <string name="av_test_backend_unavailable">%1$s (unsupported)</string>
+    <string name="av_test_audio_state">Volume %1$d/%2$d · %3$s · MainUI %4$s · stream %5$s · output %6$s</string>
     <string name="av_test_audio_state_idle">Tap a button below to test audio</string>
     <string name="av_test_muted">muted</string>
     <string name="av_test_unmuted">unmuted</string>

@@ -105,8 +105,9 @@ android {
         // 1.0.1.0：功能新增位 +1、Bug 位归零（按统一《版本号设计规范》四段式 主版本.框架更新.功能新增.Bug更新；不再只加最后一位）——新增音频输出能力：无线 /info 按 DiPlay 声明 Opus 并软件解码（iPhone 拒绝 PCM-only 无线音频报价）；会话开始强制接管音频（MainUI 功放交还 + 音频焦点 + 媒体音量）。
         // 1.0.1.1：Bug 位 +1——修复播放音乐自动暂停（提示流不再降级/释放音乐焦点，取消焦点丢失后的 4 次重申请，避免车机音源来回切换）；增加媒体键/HID 诊断日志。
         // 1.0.2.0：功能新增位 +1、Bug 位归零——新增「音视频测试」页（强制接管音频 + 3 秒测试音 + 视频预检）；默认热点名称清理外层引号/括号；日志按级别与异常着色。
-        versionCode = 456
-        versionName = "1.0.2.0"
+        // 1.0.3.0：功能新增位 +1、Bug 位归零——音视频测试页新增输出音频模块（系统流/车机自定义流）与输出后端（自动/AudioTrack/AAudio）选择器，仅对测试生效，不改设置。
+        versionCode = 457
+        versionName = "1.0.3.0"
         setProperty("archivesBaseName", "${applicationId}_${versionName}")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         multiDexEnabled = true

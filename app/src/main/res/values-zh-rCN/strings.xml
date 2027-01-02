@@ -2186,8 +2186,13 @@
     <string name="av_test_close">返回</string>
     <string name="av_test_entry_desc">强制接管音频、播放测试音，并用投屏解码器测试 SurfaceView / TextureView 视频画面</string>
     <string name="av_test_audio_title">音频</string>
-    <string name="av_test_audio_hint">强制接管会把功放切到 Android（MainUI work mode 0）、解除静音、把媒体音量至少提到 60% 并申请 AUDIOFOCUS_GAIN，然后播放约 3 秒测试音。</string>
-    <string name="av_test_audio_state">音量 %1$d/%2$d · %3$s · MainUI %4$s · 输出 %5$s</string>
+    <string name="av_test_audio_hint">可在下方选择本次测试的输出音频模块（含车机自定义音频流）与输出后端，只对测试生效、不改设置。强制接管会把功放切到 Android（MainUI work mode 0）、解除静音、把所选音频流音量至少提到 60% 并申请 AUDIOFOCUS_GAIN，然后播放约 3 秒测试音。</string>
+    <string name="av_test_output_stream">输出音频模块</string>
+    <string name="av_test_output_backend">输出后端</string>
+    <string name="av_test_backend_auto">自动（当前设置）</string>
+    <string name="av_test_backend_aaudio">AAudio（实验）</string>
+    <string name="av_test_backend_unavailable">%1$s（系统不支持）</string>
+    <string name="av_test_audio_state">音量 %1$d/%2$d · %3$s · MainUI %4$s · 音频流 %5$s · 输出 %6$s</string>
     <string name="av_test_audio_state_idle">点击下方按钮进行音频测试</string>
     <string name="av_test_muted">已静音</string>
     <string name="av_test_unmuted">未静音</string>
