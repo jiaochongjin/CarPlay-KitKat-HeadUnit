@@ -186,6 +186,22 @@
             android:textSize="@dimen/home_card_subtitle"
             android:visibility="gone" />
 
+        <!-- Multi-line wireless CarPlay step history: stays on the card so a fast handshake is
+             readable, and opens the full timestamped flow page when tapped. -->
+        <TextView
+            android:id="@+id/home_primary_steps"
+            style="@style/HomeCardText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:clickable="true"
+            android:focusable="true"
+            android:lineSpacingExtra="2dp"
+            android:maxLines="6"
+            android:ellipsize="end"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
         <LinearLayout
             android:id="@+id/home_primary_progress"
             android:layout_width="@dimen/home_cta_min_width"

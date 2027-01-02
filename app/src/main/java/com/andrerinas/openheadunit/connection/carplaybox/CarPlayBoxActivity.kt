@@ -23,6 +23,25 @@ class CarPlayBoxActivity : CarPlayScreenActivity() {
 
     private val manager: CarPlayBoxManager? get() = AapService.instance?.carPlayBoxManager
 
+    /** 车机版魔改：仅右上角 X 正常退出；其他路径 finish 且无原因时在 onDestroy 记异常退出。 */
+    private var normalExitReason: String? = null
+
+    private fun finishNormally(reason: String) {
+        if (normalExitReason == null) normalExitReason = reason
+        AppLog.i("CarPlayBoxActivity: exit screen normally ($reason)")
+        finish()
+    }
+
+    private fun closeByUser() {
+        AppLog.i("CarPlayBoxActivity: close X tapped -> user exit")
+        manager?.stop("close X tapped")
+        finishNormally("close X tapped")
+    }
+
+    override fun finishByHost(reason: String) {
+        finishNormally(reason)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setUpScreen()
@@ -30,14 +49,15 @@ class CarPlayBoxActivity : CarPlayScreenActivity() {
         val box = manager
         if (box == null || !box.isLive) {
             AppLog.i("CarPlayBoxActivity: no live box session, closing")
-            finish()
+            finishNormally("no live box session")
             return
         }
 
+        setCloseButtonListener { closeByUser() }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                manager?.stop("user exit")
-                finish()
+                // 车机版魔改：返回键不再退出 CarPlay，只允许右上角 X 关闭。
+                AppLog.w("CarPlayBoxActivity: back key ignored (exit only via close X)")
             }
         })
         setTouchListener { onTouch(it) }
@@ -51,7 +71,7 @@ class CarPlayBoxActivity : CarPlayScreenActivity() {
                     sawPhoneConnected = true
                 }
                 if (CarPlayBoxLinkSession.shouldFinishScreen(phase, sawPhoneConnected)) {
-                    finish()
+                    finishNormally("box session ended")
                 }
             }
         }
@@ -65,8 +85,8 @@ class CarPlayBoxActivity : CarPlayScreenActivity() {
         val waitText = findViewById<TextView>(R.id.carplay_loading_text)
         val waitBtName = findViewById<TextView>(R.id.carplay_loading_bt_name)
         findViewById<View>(R.id.carplay_loading_cancel).setOnClickListener {
-            manager?.stop("user exit")
-            finish()
+            manager?.stop("loading cancelled by user")
+            finishNormally("loading cancelled by user")
         }
         lifecycleScope.launch {
             combine(box.state, box.videoSize, box.boxBtName) { phase, size, name ->
@@ -122,6 +142,13 @@ class CarPlayBoxActivity : CarPlayScreenActivity() {
         )
         box.sendTouch(action, CarPlayBoxTouchScaler.scale(mapped, size.first, size.second))
         return true
+    }
+
+    override fun onDestroy() {
+        if (isFinishing && normalExitReason == null) {
+            AppLog.e("CarPlayBoxActivity: abnormal exit: screen finished without close X or session end")
+        }
+        super.onDestroy()
     }
 
     companion object {

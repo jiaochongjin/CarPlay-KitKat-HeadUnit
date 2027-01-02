@@ -50,7 +50,7 @@ object CarPlayWirelessLinkPolicy {
         if (password.isEmpty()) return Pick.Refuse(Refusal.NO_PASSWORD)
         val station = stationIpv4?.let { ip -> interfaces.firstOrNull { it.ipv4 == ip && it.name.lowercase().startsWith("wlan") } }
         val hotspot = interfaces.firstOrNull { it !== station && it.name.lowercase().let { n -> n.startsWith("wlan") || n.startsWith("ap") || n.startsWith("swlan") } }
-        val ssid = userSsid.trim()
+        val ssid = cleanSsid(userSsid)
         val use: Pick.Use = when {
             ssid.isEmpty() -> when {
                 station == null -> return Pick.Refuse(Refusal.NO_ADDRESS)
@@ -74,8 +74,37 @@ object CarPlayWirelessLinkPolicy {
     fun isIphoneHotspot(ipv4: String): Boolean =
         ipv4.startsWith(IPHONE_HOTSPOT_PREFIX) && ipv4.removePrefix(IPHONE_HOTSPOT_PREFIX).toIntOrNull()?.let { it in 0..IPHONE_HOTSPOT_LAST_HOST } == true
 
+    /**
+     * 车机版魔改：热点 SSID 去掉系统/输入可能带入的外层成对引号、括号（含中文引号“”、括号（）），
+     * 避免 iPhone / 设置界面显示成 "ca"、“ca” 或 （“ca”）；合法 SSID 内部及非成对括号不受影响。
+     */
+    fun cleanSsid(raw: String?): String {
+        var s = raw.orEmpty().trim()
+        while (s.length >= 2) {
+            val first = s.first()
+            val last = s.last()
+            val matched = when (first) {
+                '"' -> last == '"'
+                '\'' -> last == '\''
+                '“' -> last == '”'
+                '‘' -> last == '’'
+                '（' -> last == '）'
+                '(' -> last == ')'
+                '【' -> last == '】'
+                '[' -> last == ']'
+                else -> false
+            }
+            if (!matched) break
+            s = s.substring(1, s.length - 1).trim()
+        }
+        return s
+    }
+
     /** Android's "<unknown ssid>" and an empty name both mean it will not say. */
-    fun stationSsid(raw: String?): String? = raw?.trim('"')?.takeIf { it.isNotEmpty() && it != "<unknown ssid>" }
+    fun stationSsid(raw: String?): String? {
+        val cleaned = cleanSsid(raw)
+        return cleaned.takeIf { it.isNotEmpty() && it != "<unknown ssid>" }
+    }
 
     /**
      * A WiFi join restarts the named link when its first start found no network. WiFi Direct needs no such kick,

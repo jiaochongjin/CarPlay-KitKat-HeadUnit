@@ -1051,8 +1051,15 @@ class Settings(private val context: Context) {
 
     /** The named network's SSID; empty takes the network the unit has joined. Defaults to the unit hotspot "ca". */
     var carPlayNetworkSsid: String
-        get() = prefs.getString("carplay-network-ssid", DEFAULT_CARPLAY_NETWORK_SSID) ?: DEFAULT_CARPLAY_NETWORK_SSID
-        set(value) { prefs.edit().putString("carplay-network-ssid", value).apply() }
+        get() = com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessLinkPolicy.cleanSsid(
+            prefs.getString("carplay-network-ssid", DEFAULT_CARPLAY_NETWORK_SSID) ?: DEFAULT_CARPLAY_NETWORK_SSID
+        )
+        set(value) {
+            prefs.edit().putString(
+                "carplay-network-ssid",
+                com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessLinkPolicy.cleanSsid(value)
+            ).apply()
+        }
 
     /** The named network's WPA2 password, sent to the iPhone over Bluetooth. Never exported. Defaults to the unit hotspot password. */
     var carPlayNetworkPassword: String

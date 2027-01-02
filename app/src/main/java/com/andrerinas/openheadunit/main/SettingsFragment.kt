@@ -3368,6 +3368,17 @@ class SettingsFragment : Fragment() {
         ))
 
         items.add(SettingItem.SettingEntry(
+            stableId = "avTest",
+            nameResId = R.string.av_test_title,
+            value = "",
+            descriptionResId = R.string.av_test_entry_desc,
+            searchKeywords = "audio video test sound tone takeover 音频 视频 测试 接管",
+            onClick = {
+                startActivity(Intent(requireContext(), AvTestActivity::class.java))
+            }
+        ))
+
+        items.add(SettingItem.SettingEntry(
             stableId = "exportLogs",
             nameResId = R.string.export_logs,
             value = getString(R.string.export_logs_description),

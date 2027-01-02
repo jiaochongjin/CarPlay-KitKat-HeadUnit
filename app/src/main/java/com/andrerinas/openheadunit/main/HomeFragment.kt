@@ -126,6 +126,7 @@ class HomeFragment : Fragment() {
     private lateinit var usbTile: View
     private lateinit var settingsTile: View
     private var logTile: View? = null
+    private var avTestTile: View? = null
     private var cleanTile: View? = null
     private var junkTile: View? = null
     private lateinit var wifiTile: View
@@ -235,6 +236,7 @@ class HomeFragment : Fragment() {
         usbTile = container.findViewById(R.id.usb_button)
         settingsTile = container.findViewById(R.id.settings_button)
         logTile = container.findViewById(R.id.log_button)
+        avTestTile = container.findViewById(R.id.av_test_button)
         cleanTile = container.findViewById(R.id.clean_button)
         junkTile = container.findViewById(R.id.junk_button)
         wifiTile = container.findViewById(R.id.wifi_button)
@@ -330,6 +332,16 @@ class HomeFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 CarPlayWirelessProgressTracker.progress.collect { renderHome() }
+            }
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                CarPlayWirelessProgressTracker.steps.collect { renderHome() }
+            }
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                CarPlayWirelessProgressTracker.lastRun.collect { renderHome() }
             }
         }
 
@@ -577,7 +589,9 @@ class HomeFragment : Fragment() {
         HomeUiHelper.applyPrimaryCard(
             ctx, root, appSettings, decision, usbPhone?.let { phoneName(it) }, reconnectSecondsLeft, palette,
             networkLine = ConnectionStageTracker.network.value?.let { networkText(it) },
-            carPlayProgress = CarPlayWirelessProgressTracker.progress.value
+            carPlayProgress = CarPlayWirelessProgressTracker.progress.value,
+            carPlaySteps = CarPlayWirelessProgressTracker.steps.value,
+            carPlayLastRun = CarPlayWirelessProgressTracker.lastRun.value
         )
         HomeUiHelper.fitDriverBar(root, appSettings.homeButtonScalePercent)
         val waiting = homeWifiStatus?.isWaitingForHotspot == true
@@ -1914,6 +1928,9 @@ class HomeFragment : Fragment() {
         logTile?.setOnClickListener {
             startActivity(Intent(requireContext(), LogViewActivity::class.java))
         }
+        avTestTile?.setOnClickListener {
+            startActivity(Intent(requireContext(), AvTestActivity::class.java))
+        }
         cleanTile?.setOnClickListener {
             startActivity(Intent(requireContext(), MemoryCleanActivity::class.java))
         }
@@ -1922,6 +1939,9 @@ class HomeFragment : Fragment() {
         }
         primaryAction?.setOnClickListener { onPrimaryActionClicked() }
         primaryCancel?.setOnClickListener { onPrimaryCancelClicked() }
+        view?.findViewById<View>(R.id.home_primary_steps)?.setOnClickListener {
+            startActivity(Intent(requireContext(), ConnectionFlowActivity::class.java))
+        }
         favoriteSlots.forEachIndexed { slot, slotView ->
             slotView.setOnClickListener { onFavoriteClicked(slot) }
             slotView.setOnLongClickListener { showFavoriteMenu(slot, it) }

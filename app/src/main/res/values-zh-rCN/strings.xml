@@ -920,9 +920,9 @@
     <string name="log_viewer_empty_off">日志记录已关闭。连接有问题时点上方「开启日志」，再复现一次即可看到记录。</string>
     <string name="log_viewer_empty_on">暂无日志</string>
     <string name="carplay_wireless_link">无线 CarPlay 网络</string>
-    <string name="carplay_wireless_link_help">车机热点：iPhone 加入车机自己的热点（默认名称 ca、密码 123456789），或车机已连接的有密码 WiFi 网络。这是默认设置，4.4.2 老车机推荐。\n\nWi-Fi Direct：车机为 iPhone 创建自己的 P2P 网络。当车机热点方式无法使用时，请选择此项。网络必须有密码。iPhone 自带的 Personal Hotspot 无法使用。</string>
+    <string name="carplay_wireless_link_help">车机热点：iPhone 加入车机自己的热点，默认名称 ca、密码 123456789，或车机已连接的有密码 WiFi 网络。这是默认设置，4.4.2 老车机推荐。\n\nWi-Fi Direct：车机为 iPhone 创建自己的 P2P 网络。当车机热点方式无法使用时，请选择此项。网络必须有密码。iPhone 自带的 Personal Hotspot 无法使用。</string>
     <string name="carplay_wireless_link_wifi_direct">Wi-Fi Direct（2.4GHz 自动）</string>
-    <string name="carplay_wireless_link_named">车机热点（2.4GHz 推荐）</string>
+    <string name="carplay_wireless_link_named">车机热点</string>
     <string name="carplay_network_ssid">网络名称</string>
     <string name="carplay_network_ssid_message">车机所连热点或 WiFi 网络的名称。留空则使用车机当前连接的网络。</string>
     <string name="carplay_network_password">网络密码</string>
@@ -2163,7 +2163,58 @@
     <string name="cp_wireless_fail_ident">iPhone 拒绝了车机识别信息</string>
     <string name="cp_wireless_fail_bluetooth">蓝牙连接已断开（%1$s）</string>
 
+    <!-- Connection flow history (CarPlay KitKat) -->
+    <string name="connection_flow_title">连接流程</string>
+    <string name="connection_flow_empty">启动无线 CarPlay 后，这里会按顺序记录每一步</string>
+    <string name="connection_flow_idle">当前没有进行中的连接，下面是最近一次流程</string>
+    <string name="connection_flow_status_failed">连接失败：%1$s</string>
+    <string name="connection_flow_status_streaming">已连接，正在投屏</string>
+    <string name="connection_flow_status_active">正在连接：%1$s</string>
+    <string name="connection_flow_current_title">本次连接</string>
+    <string name="connection_flow_current_hint">到达过的步骤会一直保留，不再一闪而过；灰色是还没走到的步骤。</string>
+    <string name="connection_flow_previous_title">上一次连接</string>
+    <string name="connection_flow_footer_hint">在首页连接卡片上点按流程文字，可随时回到这里。</string>
+    <string name="connection_flow_no_attempt">还没有连接记录。启动无线 CarPlay 后会依次显示：\n准备热点 → 等待手机蓝牙 → MFi 认证 → 发送 Wi-Fi → 手机入网 → AirPlay → 投屏。</string>
+    <string name="connection_flow_step_time">%1$s · +%2$.1f 秒</string>
+    <string name="connection_flow_home_title">连接流程（点按查看全部）</string>
+    <string name="connection_flow_home_tap">点按查看完整流程 ›</string>
+
     <!-- Memory clean (CarPlay KitKat) -->
+    <!-- Audio/video test (CarPlay KitKat) -->
+    <string name="av_test_title">音视频测试</string>
+    <string name="carplay_close">关闭 CarPlay</string>
+    <string name="av_test_close">返回</string>
+    <string name="av_test_entry_desc">强制接管音频、播放测试音，并用投屏解码器测试 SurfaceView / TextureView 视频画面</string>
+    <string name="av_test_audio_title">音频</string>
+    <string name="av_test_audio_hint">强制接管会把功放切到 Android（MainUI work mode 0）、解除静音、把媒体音量至少提到 60% 并申请 AUDIOFOCUS_GAIN，然后播放约 3 秒测试音。</string>
+    <string name="av_test_audio_state">音量 %1$d/%2$d · %3$s · MainUI %4$s · 输出 %5$s</string>
+    <string name="av_test_audio_state_idle">点击下方按钮进行音频测试</string>
+    <string name="av_test_muted">已静音</string>
+    <string name="av_test_unmuted">未静音</string>
+    <string name="av_test_mainui_present">存在</string>
+    <string name="av_test_mainui_absent">无</string>
+    <string name="av_test_force_takeover">强制接管音频</string>
+    <string name="av_test_play_tone">强制接管并播放测试音</string>
+    <string name="av_test_takeover_done">已执行强制接管：MainUI 功放交还、解除静音、音量补齐、申请音频焦点。\n%1$s</string>
+    <string name="av_test_takeover_done_short">已请求强制接管音频</string>
+    <string name="av_test_takeover_failed">强制接管失败：%1$s</string>
+    <string name="av_test_audio_playing">正在播放测试音（约 3 秒）…</string>
+    <string name="av_test_tone_done">测试音播放完成：输出 %1$s，欠载 %2$d%3$s</string>
+    <string name="av_test_tone_fallback">（%1$s）</string>
+    <string name="av_test_tone_failed">测试音播放失败：%1$s</string>
+    <string name="av_test_video_title">视频</string>
+    <string name="av_test_video_hint">使用与投屏相同的解码器播放内置测试片段，检查 SurfaceView / TextureView 是否都能出画面。</string>
+    <string name="av_test_video_run">播放测试视频</string>
+    <string name="av_test_video_preparing">正在准备视频测试…</string>
+    <string name="av_test_video_running">正在播放 %1$s · %2$s…</string>
+    <string name="av_test_video_idle">尚未测试视频</string>
+    <string name="av_test_video_summary_pass">测试完成：推荐 %1$s %2$s · %3$s</string>
+    <string name="av_test_video_summary_fail">视频测试未完成：没有可用的画面输出</string>
+    <string name="av_test_video_row">%1$s：%2$s</string>
+    <string name="av_test_video_ok">正常</string>
+    <string name="av_test_video_failure">失败（%1$s）</string>
+    <string name="av_test_video_failed">视频测试失败：%1$s</string>
+
     <string name="memory_clean_title">内存清理</string>
     <string name="memory_clean_close">返回</string>
     <string name="memory_clean_used_line">已用 %1$s / 共 %2$s（%3$d%%）</string>

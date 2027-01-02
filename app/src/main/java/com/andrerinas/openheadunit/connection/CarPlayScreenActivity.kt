@@ -44,6 +44,16 @@ abstract class CarPlayScreenActivity : SurfaceActivity(), IProjectionView.Callba
     /** Ends the session for the OEM return set to disconnect. The screen finishes after this. */
     protected abstract fun endSession()
 
+    /** 车机版魔改：右上角 X 是 CarPlay 界面唯一指定的退出按钮。 */
+    protected fun setCloseButtonListener(listener: () -> Unit) {
+        findViewById<View>(R.id.carplay_close_button)?.setOnClickListener { listener() }
+    }
+
+    /** 因 OEM/系统流程关闭界面，子类可记录正常退出原因并区分异常退出。 */
+    protected open fun finishByHost(reason: String) {
+        finish()
+    }
+
     /** Inflates the shared layout and sets the screen up. Call it after `super.onCreate`. */
     protected fun setUpScreen() {
         setContentView(R.layout.activity_carplay_box)
@@ -161,7 +171,7 @@ abstract class CarPlayScreenActivity : SurfaceActivity(), IProjectionView.Callba
             Settings.ExitAction.DISCONNECT -> {
                 AppLog.i("$name: OEM return -> disconnecting CarPlay session")
                 endSession()
-                finish()
+                finishByHost("OEM return disconnect")
             }
             Settings.ExitAction.EXIT_DIALOG -> {
                 AppLog.i("$name: OEM return -> opening exit dialog")

@@ -48,18 +48,57 @@ enum class CarPlayWirelessStage(val rank: Int, @StringRes val label: Int) {
 /** Current step plus an optional second line (the network in use, or why it failed). */
 data class CarPlayWirelessProgress(val stage: CarPlayWirelessStage, val detail: String? = null)
 
+/** One reached step with the wall-clock time it was reached and its optional detail line. */
+data class CarPlayWirelessStep(
+    val stage: CarPlayWirelessStage,
+    val atMs: Long,
+    val detail: String? = null,
+)
+
 /**
  * Process-wide progress for the home card, so the home can follow it without forcing the wireless
  * manager to be created first. StateFlow is safe to write from the iAP2 / AirPlay threads.
+ *
+ * Besides the single current step it keeps the multi-line history of this attempt ([steps]) and the
+ * previous completed attempt ([lastRun]), so a fast handshake is no longer lost after one line.
  */
 object CarPlayWirelessProgressTracker {
 
+    private val lock = Any()
     private val _progress = MutableStateFlow<CarPlayWirelessProgress?>(null)
     val progress = _progress.asStateFlow()
 
+    private val _steps = MutableStateFlow<List<CarPlayWirelessStep>>(emptyList())
+    val steps = _steps.asStateFlow()
+
+    private val _lastRun = MutableStateFlow<List<CarPlayWirelessStep>>(emptyList())
+    val lastRun = _lastRun.asStateFlow()
+
     /** Unconditional: a fresh start, a return to waiting after a session, or a failure. */
     fun set(stage: CarPlayWirelessStage, detail: String? = null) {
-        _progress.value = CarPlayWirelessProgress(stage, detail)
+        synchronized(lock) {
+            val now = System.currentTimeMillis()
+            val current = _progress.value
+            val existing = _steps.value
+            val step = CarPlayWirelessStep(stage, now, detail)
+            val startsFresh = stage == CarPlayWirelessStage.STARTING ||
+                current == null ||
+                (current.stage == CarPlayWirelessStage.FAILED && stage != CarPlayWirelessStage.FAILED)
+            // A finished session dropping back to "waiting for phone" closes the run: keep its
+            // trace as the previous attempt instead of appending waiting to the completed flow.
+            val closesRun = current != null &&
+                (current.stage == CarPlayWirelessStage.STREAMING || current.stage == CarPlayWirelessStage.AIRPLAY) &&
+                stage.rank < current.stage.rank
+            val next = when {
+                startsFresh || closesRun -> listOf(step)
+                else -> merge(existing, step)
+            }
+            if ((startsFresh || closesRun) && isMeaningful(existing)) {
+                _lastRun.value = existing
+            }
+            _steps.value = next
+            _progress.value = CarPlayWirelessProgress(stage, detail)
+        }
     }
 
     /**
@@ -68,13 +107,31 @@ object CarPlayWirelessProgressTracker {
      * new one is given.
      */
     fun advance(stage: CarPlayWirelessStage, detail: String? = _progress.value?.detail) {
-        val current = _progress.value
-        if (current == null || current.stage == CarPlayWirelessStage.FAILED || stage.rank >= current.stage.rank) {
-            _progress.value = CarPlayWirelessProgress(stage, detail)
+        synchronized(lock) {
+            val current = _progress.value
+            if (current == null || current.stage == CarPlayWirelessStage.FAILED || stage.rank >= current.stage.rank) {
+                val step = CarPlayWirelessStep(stage, System.currentTimeMillis(), detail)
+                _steps.value = merge(_steps.value, step)
+                _progress.value = CarPlayWirelessProgress(stage, detail)
+            }
         }
     }
 
     fun clear() {
+        // Keep steps/lastRun: the connection flow page should still show what was connected after
+        // the listener stops. The next STARTING replaces the current trace.
         _progress.value = null
     }
+
+    private fun merge(
+        list: List<CarPlayWirelessStep>,
+        step: CarPlayWirelessStep,
+    ): List<CarPlayWirelessStep> {
+        val index = list.indexOfLast { it.stage == step.stage }
+        if (index < 0) return list + step
+        return list.toMutableList().also { it[index] = step }
+    }
+
+    private fun isMeaningful(steps: List<CarPlayWirelessStep>): Boolean =
+        steps.any { it.stage.rank >= CarPlayWirelessStage.BLUETOOTH.rank }
 }

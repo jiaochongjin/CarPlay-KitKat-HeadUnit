@@ -21,6 +21,16 @@ class CarPlayWirelessLinkPolicyTest {
     private fun refusal(pick: Pick) = (pick as Pick.Refuse).refusal
 
     @Test
+    fun `quotes and parentheses around hotspot SSID are removed, inner characters kept`() {
+        assertEquals("ca", CarPlayWirelessLinkPolicy.cleanSsid("ca"))
+        assertEquals("ca", CarPlayWirelessLinkPolicy.cleanSsid("\"ca\""))
+        assertEquals("ca", CarPlayWirelessLinkPolicy.cleanSsid("“ca”"))
+        assertEquals("ca", CarPlayWirelessLinkPolicy.cleanSsid("（“ca”）"))
+        assertEquals("Office (5G)", CarPlayWirelessLinkPolicy.cleanSsid("Office (5G)"))
+        assertEquals("ca", use(CarPlayWirelessLinkPolicy.pick(" “ca” ", "secret12", null, null, listOf(ap))).ssid)
+    }
+
+    @Test
     fun `no password is refused, because iOS fails on an open network`() {
         assertEquals(Refusal.NO_PASSWORD, refusal(CarPlayWirelessLinkPolicy.pick("Home", "", "Home", "192.168.1.50", listOf(wlan))))
     }

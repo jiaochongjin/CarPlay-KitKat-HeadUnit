@@ -20,8 +20,8 @@ object AudioOutputTester {
 
     data class Result(val backend: Backend, val underruns: Int, val fallbackReason: String?)
 
-    fun play(settings: Settings): Result {
-        val tone = AudioTestTone.stereo()
+    fun play(settings: Settings, seconds: Double = 1.0): Result {
+        val tone = AudioTestTone.stereo(seconds)
         val useAAudio = AudioOutputPolicy.useAAudio(
             Build.VERSION.SDK_INT,
             settings.mediaAudioStream,

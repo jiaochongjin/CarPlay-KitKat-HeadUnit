@@ -40,6 +40,7 @@ import com.andrerinas.openheadunit.R
 import com.andrerinas.openheadunit.connection.ConnectionStage
 import com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessProgress
 import com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessStage
+import com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessStep
 import com.andrerinas.openheadunit.main.BarFitPolicy
 import com.andrerinas.openheadunit.main.HomeColorPolicy
 import com.andrerinas.openheadunit.main.HomeWifiStatusPolicy
@@ -551,7 +552,11 @@ object HomeUiHelper {
         /** The WiFi Direct group, shown under the step while a connection comes up. */
         networkLine: String? = null,
         /** Wireless CarPlay bring-up step, shown on the card while the listener waits and connects. */
-        carPlayProgress: CarPlayWirelessProgress? = null
+        carPlayProgress: CarPlayWirelessProgress? = null,
+        /** Reached steps of this wireless CarPlay attempt, shown as a multi-line history on the card. */
+        carPlaySteps: List<CarPlayWirelessStep> = emptyList(),
+        /** Previous completed wireless CarPlay attempt, shown while waiting for the next phone. */
+        carPlayLastRun: List<CarPlayWirelessStep> = emptyList()
     ) {
         val card = rootView.findViewById<View>(R.id.home_primary_card) ?: return
         (card as? FrameLayout)?.let {
@@ -634,6 +639,35 @@ object HomeUiHelper {
         if (detailText == null && stage != null) detailText = networkLine
         detail?.text = detailText
         detail?.visibility = if (!detailText.isNullOrEmpty()) View.VISIBLE else View.GONE
+
+        // Multi-line CarPlay flow history: keep the last few reached steps visible instead of
+        // replacing one line per step. After a session ends while waiting for the next phone, fall
+        // back to the previous completed run so what was connected stays readable.
+        val stepsView = rootView.findViewById<TextView>(R.id.home_primary_steps)
+        val completedRun = carPlaySteps.size <= 1 && carPlayLastRun.isNotEmpty() &&
+            carPlaySteps.none { it.stage != CarPlayWirelessStage.WAITING_FOR_PHONE }
+        val history = if (completedRun) carPlayLastRun else carPlaySteps
+        val showHistory = history.isNotEmpty() &&
+            (carPlayLive || carPlayWirelessListening || carPlayOnly || cpProgress != null)
+        if (stepsView != null) {
+            if (!showHistory) {
+                stepsView.visibility = View.GONE
+            } else {
+                val tail = history.takeLast(5)
+                val last = history.lastOrNull()
+                val active = cpProgress?.stage
+                val body = tail.joinToString("\n") { step ->
+                    val marker = when {
+                        step.stage == CarPlayWirelessStage.FAILED -> "✗"
+                        step === last && active == step.stage && step.stage != CarPlayWirelessStage.STREAMING -> "●"
+                        else -> "✓"
+                    }
+                    "$marker ${context.getString(step.stage.label)}"
+                }
+                stepsView.text = context.getString(R.string.connection_flow_home_title) + "\n" + body
+                stepsView.visibility = View.VISIBLE
+            }
+        }
         val cpBringUp = cpProgress != null && cpProgress.stage != CarPlayWirelessStage.FAILED
         val progress = rootView.findViewById<View>(R.id.home_primary_progress)
         progress?.visibility = if ((connecting && stage != null) || cpBringUp) View.VISIBLE else View.GONE

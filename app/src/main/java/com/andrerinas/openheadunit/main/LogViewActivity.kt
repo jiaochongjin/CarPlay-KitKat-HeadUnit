@@ -3,9 +3,14 @@ package com.andrerinas.openheadunit.main
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.Spannable
+import android.text.SpannableStringBuilder
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.View
 import android.widget.Button
 import android.widget.ScrollView
@@ -83,13 +88,60 @@ class LogViewActivity : BaseActivity() {
         lastShown = snapshot
         val loggingOn = loggingEnabled()
         toggleButton.text = getString(if (loggingOn) R.string.log_viewer_log_toggle_off else R.string.log_viewer_log_toggle_on)
-        textView.text = snapshot.ifEmpty {
+        textView.text = if (snapshot.isEmpty()) {
             getString(if (loggingOn) R.string.log_viewer_empty_on else R.string.log_viewer_empty_off)
+        } else {
+            buildStyledLog(snapshot)
         }
         val lines = if (snapshot.isEmpty()) 0 else snapshot.count { it == '\n' } + 1
         val state = getString(if (loggingOn) R.string.log_viewer_logging_on else R.string.log_viewer_logging_off)
         statusView.text = getString(R.string.log_viewer_status, lines) + " · " + state
         scrollView.post { scrollView.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    /**
+     * 车机版魔改：日志按级别着色——ERROR/ASSERT 红色加粗、WARN 黄色、DEBUG/VERBOSE 灰色，
+     * 级别为 INFO 但内容表示失败/异常的行用橙色，堆栈续行沿用上一行的颜色；头尾说明行暗灰。
+     */
+    private fun buildStyledLog(snapshot: String): CharSequence {
+        val out = SpannableStringBuilder()
+        var currentLevel = 'I'
+        for (line in snapshot.split('\n')) {
+            val start = out.length
+            out.append(line)
+            val end = out.length
+            val match = LEVEL_LINE_REGEX.find(line)
+            when {
+                line.startsWith("===") -> {
+                    currentLevel = 'I'
+                    out.setSpan(ForegroundColorSpan(COLOR_HEADER), start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                match != null -> {
+                    currentLevel = match.groupValues[1].firstOrNull() ?: 'I'
+                    applyLineColor(out, start, end, currentLevel, line)
+                }
+                line.isNotBlank() -> applyLineColor(out, start, end, currentLevel, line)
+            }
+            if (end > start) out.append('\n')
+        }
+        if (out.isNotEmpty() && out[out.length - 1] == '\n') out.delete(out.length - 1, out.length)
+        return out
+    }
+
+    private fun applyLineColor(out: SpannableStringBuilder, start: Int, end: Int, level: Char, line: String) {
+        if (end <= start) return
+        val color = when (level) {
+            'E', 'A' -> COLOR_ERROR
+            'W' -> COLOR_WARN
+            'D', 'V' -> COLOR_DEBUG
+            else -> if (ABNORMAL_HINT_REGEX.containsMatchIn(line)) COLOR_ABNORMAL else 0
+        }
+        if (color != 0) {
+            out.setSpan(ForegroundColorSpan(color), start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        if (level == 'E' || level == 'A') {
+            out.setSpan(StyleSpan(Typeface.BOLD), start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
     }
 
     private fun loggingEnabled(): Boolean =
@@ -148,5 +200,15 @@ class LogViewActivity : BaseActivity() {
     companion object {
         private const val REFRESH_INTERVAL_MS = 1000L
         private const val COPY_LINES = 600
+
+        private val LEVEL_LINE_REGEX = Regex("^\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3} ([VDIWEA])/")
+        private val ABNORMAL_HINT_REGEX = Regex(
+            "(?i)(fail|error|exception|timeout|denied|unable|cannot|refused|mismatch|拒绝|失败|异常|错误|无法|断开)"
+        )
+        private const val COLOR_ERROR = 0xFFFF5A5F.toInt()
+        private const val COLOR_WARN = 0xFFFFB020.toInt()
+        private const val COLOR_ABNORMAL = 0xFFFF7B54.toInt()
+        private const val COLOR_DEBUG = 0xFF7D8590.toInt()
+        private const val COLOR_HEADER = 0xFF8B949E.toInt()
     }
 }

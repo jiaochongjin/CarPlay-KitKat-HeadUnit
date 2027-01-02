@@ -1812,9 +1812,9 @@
     <string name="log_viewer_empty_off">Log recording is off. If a connection fails, tap “Enable logs” above and reproduce the problem once to see the records.</string>
     <string name="log_viewer_empty_on">No logs yet</string>
     <string name="carplay_wireless_link">Wireless CarPlay network</string>
-    <string name="carplay_wireless_link_help">Head-unit hotspot: the iPhone joins the head unit\'s own hotspot (default name ca, password 123456789), or a password-protected WiFi network the head unit is already on. This is the default and recommended on old Android 4.4.2 units.\n\nWiFi Direct: the head unit makes its own P2P network for the iPhone. Use it when the head-unit hotspot does not work. The network must have a password. The iPhone\'s own Personal Hotspot does not work.</string>
+    <string name="carplay_wireless_link_help">Head-unit hotspot: the iPhone joins the head unit\'s own hotspot, default name ca, password 123456789, or a password-protected WiFi network the head unit is already on. This is the default and recommended on old Android 4.4.2 units.\n\nWiFi Direct: the head unit makes its own P2P network for the iPhone. Use it when the head-unit hotspot does not work. The network must have a password. The iPhone\'s own Personal Hotspot does not work.</string>
     <string name="carplay_wireless_link_wifi_direct">Wi-Fi Direct (2.4GHz auto)</string>
-    <string name="carplay_wireless_link_named">Head-unit hotspot (2.4GHz recommended)</string>
+    <string name="carplay_wireless_link_named">Head-unit hotspot</string>
     <string name="carplay_network_ssid">Network name</string>
     <string name="carplay_network_ssid_message">The name of the hotspot or WiFi network the head unit is on. Leave it empty to use the network the head unit has joined.</string>
     <string name="carplay_network_password">Network password</string>
@@ -2305,7 +2305,58 @@
     <string name="cp_wireless_fail_ident">The iPhone rejected the accessory identification</string>
     <string name="cp_wireless_fail_bluetooth">Bluetooth link dropped (%1$s)</string>
 
+    <!-- Connection flow history (CarPlay KitKat) -->
+    <string name="connection_flow_title">Connection flow</string>
+    <string name="connection_flow_empty">Start wireless CarPlay and every step is recorded here in order</string>
+    <string name="connection_flow_idle">No connection in progress; showing the latest flow below</string>
+    <string name="connection_flow_status_failed">Connection failed: %1$s</string>
+    <string name="connection_flow_status_streaming">Connected, streaming</string>
+    <string name="connection_flow_status_active">Connecting: %1$s</string>
+    <string name="connection_flow_current_title">This connection</string>
+    <string name="connection_flow_current_hint">Reached steps stay on screen instead of flashing past; grey steps are still pending.</string>
+    <string name="connection_flow_previous_title">Previous connection</string>
+    <string name="connection_flow_footer_hint">Tap the flow text on the home connection card to come back here.</string>
+    <string name="connection_flow_no_attempt">No connection recorded yet. Starting wireless CarPlay shows, in order: prepare hotspot, wait for phone Bluetooth, MFi authentication, send Wi-Fi, phone joins network, AirPlay, streaming.</string>
+    <string name="connection_flow_step_time">%1$s · +%2$.1f s</string>
+    <string name="connection_flow_home_title">Connection flow (tap for all)</string>
+    <string name="connection_flow_home_tap">Tap for full flow ›</string>
+
     <!-- Memory clean (CarPlay KitKat) -->
+    <!-- Audio/video test (CarPlay KitKat) -->
+    <string name="av_test_title">Audio &amp; video test</string>
+    <string name="carplay_close">Close CarPlay</string>
+    <string name="av_test_close">Back</string>
+    <string name="av_test_entry_desc">Force audio takeover, play a test tone, and test SurfaceView / TextureView video with the projection decoder</string>
+    <string name="av_test_audio_title">Audio</string>
+    <string name="av_test_audio_hint">Force takeover switches the amplifier to Android (MainUI work mode 0), unmutes, raises media volume to at least 60% and requests AUDIOFOCUS_GAIN, then plays a test tone for about 3 seconds.</string>
+    <string name="av_test_audio_state">Volume %1$d/%2$d · %3$s · MainUI %4$s · output %5$s</string>
+    <string name="av_test_audio_state_idle">Tap a button below to test audio</string>
+    <string name="av_test_muted">muted</string>
+    <string name="av_test_unmuted">unmuted</string>
+    <string name="av_test_mainui_present">present</string>
+    <string name="av_test_mainui_absent">none</string>
+    <string name="av_test_force_takeover">Force audio takeover</string>
+    <string name="av_test_play_tone">Force takeover and play test tone</string>
+    <string name="av_test_takeover_done">Force takeover requested: MainUI handback, unmute, volume boost and audio focus.\n%1$s</string>
+    <string name="av_test_takeover_done_short">Force audio takeover requested</string>
+    <string name="av_test_takeover_failed">Force takeover failed: %1$s</string>
+    <string name="av_test_audio_playing">Playing test tone (about 3 seconds)…</string>
+    <string name="av_test_tone_done">Test tone finished: output %1$s, underruns %2$d%3$s</string>
+    <string name="av_test_tone_fallback"> (%1$s)</string>
+    <string name="av_test_tone_failed">Test tone failed: %1$s</string>
+    <string name="av_test_video_title">Video</string>
+    <string name="av_test_video_hint">Plays the built-in test clips with the same decoder as projection and checks whether SurfaceView / TextureView draw pictures.</string>
+    <string name="av_test_video_run">Play test video</string>
+    <string name="av_test_video_preparing">Preparing video test…</string>
+    <string name="av_test_video_running">Playing %1$s · %2$s…</string>
+    <string name="av_test_video_idle">Video not tested yet</string>
+    <string name="av_test_video_summary_pass">Test done: recommended %1$s %2$s · %3$s</string>
+    <string name="av_test_video_summary_fail">Video test did not complete: no usable picture output</string>
+    <string name="av_test_video_row">%1$s: %2$s</string>
+    <string name="av_test_video_ok">OK</string>
+    <string name="av_test_video_failure">failed (%1$s)</string>
+    <string name="av_test_video_failed">Video test failed: %1$s</string>
+
     <string name="memory_clean_title">Memory clean</string>
     <string name="memory_clean_close">Back</string>
     <string name="memory_clean_used_line">Used %1$s of %2$s (%3$d%%)</string>

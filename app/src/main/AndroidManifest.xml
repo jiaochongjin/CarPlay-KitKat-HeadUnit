@@ -285,6 +285,15 @@
             android:name=".main.MemoryCleanActivity"
             android:label="@string/memory_clean_title"
             android:theme="@style/AppTheme" />
+        <activity
+            android:name=".main.AvTestActivity"
+            android:label="@string/av_test_title"
+            android:theme="@style/AppTheme" />
+        <activity
+            android:name=".main.ConnectionFlowActivity"
+            android:label="@string/connection_flow_title"
+            android:theme="@style/AppTheme" />
+
 
         <activity
             android:name=".main.JunkCleanActivity"

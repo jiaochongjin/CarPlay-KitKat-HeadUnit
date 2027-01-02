@@ -66,9 +66,9 @@ object CarHotspotController {
     }
 
     private fun startApWithConfig(context: Context, ssid: String, password: String): Boolean {
-        val cleanSsid = ssid.trim()
+        val cleanSsid = CarPlayWirelessLinkPolicy.cleanSsid(ssid)
         if (cleanSsid.isEmpty()) return false
-        val cleanPass = password.trim()
+        val cleanPass = unquote(password)?.trim().orEmpty()
         if (cleanPass.length !in 8..63) return false
         return try {
             val wm = context.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return false
@@ -117,7 +117,9 @@ object CarHotspotController {
         }
     }
 
-    private fun unquote(value: String?): String? = value?.trim()?.trim('"')
+    /** 去掉 WifiConfiguration 保存的 ASCII 引号，也兼容旧固件/手动配置误带的中文引号与括号。 */
+    private fun unquote(value: String?): String? =
+        value?.let { CarPlayWirelessLinkPolicy.cleanSsid(it) }
 
     /** Fixture-friendly view of the credentials for logs (never prints the password). */
     fun describe(config: ApConfig?): String =

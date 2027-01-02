@@ -41,6 +41,32 @@ class CarPlayNativeActivity : CarPlayScreenActivity() {
     private var loadingOverlay: android.view.View? = null
     private var isKeyEventReceiverRegistered = false
 
+    /**
+     * 车机版魔改：CarPlay 界面只允许右上角 X 关闭。其他路径若把界面 finish 掉（既不是 X，
+     * 也不是手机会话自然结束/加载页取消），在 onDestroy 里按异常退出写 ERROR 日志。
+     */
+    private var normalExitReason: String? = null
+
+    private fun finishNormally(reason: String) {
+        if (normalExitReason == null) normalExitReason = reason
+        AppLog.i("CarPlayNativeActivity: exit screen normally ($reason)")
+        finish()
+    }
+
+    private fun closeByUser() {
+        AppLog.i("CarPlayNativeActivity: close X tapped -> user exit")
+        if (usingWireless) {
+            wirelessManager?.stopSession(CarPlayNativeManager.USER_EXIT)
+        } else {
+            wiredManager?.stop(CarPlayNativeManager.USER_EXIT)
+        }
+        finishNormally("close X tapped")
+    }
+
+    override fun finishByHost(reason: String) {
+        finishNormally(reason)
+    }
+
     private val keyEventReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val event = IntentCompat.getParcelableExtra(intent, KeyIntent.extraEvent, KeyEvent::class.java) ?: return
@@ -61,17 +87,10 @@ class CarPlayNativeActivity : CarPlayScreenActivity() {
             } else {
                 wiredManager?.stop(CarPlayNativeManager.USER_EXIT)
             }
-            finish()
+            finishNormally("loading cancelled by user")
         }
-        findViewById<View>(R.id.edge_back_button)?.setOnClickListener {
-            AppLog.i("CarPlayNativeActivity: edge back button tapped")
-            if (usingWireless) {
-                wirelessManager?.stopSession(CarPlayNativeManager.USER_EXIT)
-            } else {
-                wiredManager?.stop(CarPlayNativeManager.USER_EXIT)
-            }
-            finish()
-        }
+        // 右上角 X 是唯一退出按钮；原先的左边缘返回按钮会误触退出，已从布局移除。
+        setCloseButtonListener { closeByUser() }
         val wired = wiredManager
         val wireless = wirelessManager
         usingWireless = wired?.isLive != true && wireless?.isLive == true
@@ -81,7 +100,7 @@ class CarPlayNativeActivity : CarPlayScreenActivity() {
         val live = if (usingWireless) wireless?.isLive == true else wired?.isLive == true
         if (!live) {
             AppLog.i("CarPlayNativeActivity: no live native session, closing")
-            finish()
+            finishNormally("no live session")
             return
         }
         val initialSize = if (usingWireless) wireless?.videoSize?.value else wired?.videoSize?.value
@@ -89,15 +108,9 @@ class CarPlayNativeActivity : CarPlayScreenActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                // CarPlay Back → stop the session and return to home.
-                // Unlike Android Auto (which shows an exit dialog with multiple options),
-                // CarPlay gets a single action: disconnect and go back.
-                if (usingWireless) {
-                    wirelessManager?.stopSession(CarPlayNativeManager.USER_EXIT)
-                } else {
-                    wiredManager?.stop(CarPlayNativeManager.USER_EXIT)
-                }
-                finish()
+                // 车机版魔改：返回键/边缘返回都不再退出 CarPlay，只允许右上角 X 关闭。
+                // 若其他路径仍把界面退掉，onDestroy 会按异常退出记录 ERROR。
+                AppLog.w("CarPlayNativeActivity: back key ignored (exit only via close X)")
             }
         })
         setTouchListener { onTouch(it) }
@@ -105,10 +118,10 @@ class CarPlayNativeActivity : CarPlayScreenActivity() {
 
         if (usingWireless && wireless != null) {
             lifecycleScope.launch {
-                wireless.phase.collect { if (CarPlayNativeScreenPolicy.finish(it, wireless.isLive)) finish() }
+                wireless.phase.collect { if (CarPlayNativeScreenPolicy.finish(it, wireless.isLive)) finishNormally("session phase ended") }
             }
             lifecycleScope.launch {
-                wireless.ends.collect { if (CarPlayNativeScreenPolicy.finishOnEnds(startEnds, it)) finish() }
+                wireless.ends.collect { if (CarPlayNativeScreenPolicy.finishOnEnds(startEnds, it)) finishNormally("session ended by phone") }
             }
             lifecycleScope.launch {
                 wireless.hostUiRequests.collect { if (it > startUiRequests) handleOemReturn() }
@@ -123,10 +136,10 @@ class CarPlayNativeActivity : CarPlayScreenActivity() {
             }
         } else if (wired != null) {
             lifecycleScope.launch {
-                wired.phase.collect { if (CarPlayNativeScreenPolicy.finish(it, wired.isLive)) finish() }
+                wired.phase.collect { if (CarPlayNativeScreenPolicy.finish(it, wired.isLive)) finishNormally("session phase ended") }
             }
             lifecycleScope.launch {
-                wired.ends.collect { if (CarPlayNativeScreenPolicy.finishOnEnds(startEnds, it)) finish() }
+                wired.ends.collect { if (CarPlayNativeScreenPolicy.finishOnEnds(startEnds, it)) finishNormally("session ended by phone") }
             }
             lifecycleScope.launch {
                 wired.hostUiRequests.collect { if (it > startUiRequests) handleOemReturn() }
@@ -209,18 +222,18 @@ class CarPlayNativeActivity : CarPlayScreenActivity() {
                                 action = AapService.ACTION_STOP_SERVICE
                             })
                         }
-                        finish()
+                        finishNormally("OEM exit dialog: stop")
                     }
                     R.string.switch_driver -> {
                         val switchIntent = Intent(this, AapService::class.java).apply {
                             action = AapService.ACTION_NATIVE_AA_SWITCH_DEVICE
                         }
                         androidx.core.content.ContextCompat.startForegroundService(this, switchIntent)
-                        finish()
+                        finishNormally("OEM exit dialog: switch driver")
                     }
                     R.string.exit_dialog_background -> {
                         // Leave the session running and return to the app home screen.
-                        finish()
+                        finishNormally("OEM exit dialog: background")
                     }
                 }
             }
@@ -269,6 +282,9 @@ class CarPlayNativeActivity : CarPlayScreenActivity() {
     }
 
     override fun onDestroy() {
+        if (isFinishing && normalExitReason == null) {
+            AppLog.e("CarPlayNativeActivity: abnormal exit: screen finished without close X or session end (wireless=$usingWireless)")
+        }
         touchCoalescer.reset()
         super.onDestroy()
     }

@@ -1,11 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/carplay_box_container"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@android:color/black">
-
-    <include layout="@layout/edge_back_button" />
 
     <com.andrerinas.openheadunit.view.ProjectionView
         android:id="@+id/carplay_box_view"
@@ -56,5 +55,21 @@
             android:text="@string/cancel"
             android:textColor="@android:color/white" />
     </LinearLayout>
+
+    <!-- 车机版魔改：唯一指定的退出入口。右上角 X，位于视频与加载遮罩之上；
+         其余点击区域全部交给 iPhone 画面，误触不能把 CarPlay 界面退掉。 -->
+    <ImageButton
+        android:id="@+id/carplay_close_button"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="12dp"
+        android:layout_marginEnd="12dp"
+        android:layout_marginRight="12dp"
+        android:padding="12dp"
+        android:background="@drawable/bg_carplay_close"
+        android:scaleType="centerInside"
+        android:contentDescription="@string/carplay_close"
+        app:srcCompat="@drawable/ic_close_white" />
 
 </FrameLayout>
